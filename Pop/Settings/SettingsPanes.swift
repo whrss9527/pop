@@ -9,6 +9,7 @@ struct GeneralSettingsView: View {
     @EnvironmentObject private var store: SettingsStore
     @EnvironmentObject private var permissions: PermissionMonitor
     @State private var launchAtLogin = LaunchAtLogin.isEnabled
+    @State private var learnsUsage = PluginUsage.shared.isLearning
     @State private var launchError: String? = nil
     @State private var interfaceLanguage = InterfaceLanguage.stored()
 
@@ -153,6 +154,14 @@ struct GeneralSettingsView: View {
                         }
                     }
                 }
+                Toggle("按使用习惯把常用的功能排在「全部功能」前面", isOn: $learnsUsage)
+                    .onChange(of: learnsUsage) { _, on in
+                        PluginUsage.shared.isLearning = on
+                    }
+                Button("清空功能使用记录") {
+                    PluginUsage.shared.clear()
+                }
+                .help("使用记录只存在这台 Mac 上，不同步，也不在导出的设置里")
                 Toggle("登录时自动启动", isOn: $launchAtLogin)
                     .onChange(of: launchAtLogin) { _, newValue in
                         guard newValue != LaunchAtLogin.isEnabled else { return }
@@ -371,6 +380,8 @@ struct RingSettingsView: View {
     @State private var selectedSlot = 0
     @State private var nameDraft = ""
     @FocusState private var nameFocused: Bool
+    /// 放上或关掉提示后让提示重新计算（使用记录不是可观察的）
+    @State private var suggestionRevision = 0
 
     private var installed: [PluginInfo] {
         catalog.filter { store.settings.isInstalled($0.id) }
@@ -500,9 +511,64 @@ struct RingSettingsView: View {
         .frame(maxWidth: 400)
     }
 
+    /// 常从「全部功能」里用、却不在正在编辑的圆盘上的功能
+    private var suggestion: PluginInfo? {
+        _ = suggestionRevision
+        let onRing = Set(layout.slots.compactMap { $0 })
+        return PluginUsage.shared.suggestions(excluding: onRing)
+            .lazy.compactMap { id in installed.first { $0.id == id } }.first
+    }
+
+    /// 放到第一个空格子；没有空格子时加到下一档格子数，已经 12 格且都满了就放不下
+    private func canPlace(_ layout: RingLayout) -> Bool {
+        layout.slots.contains(nil) || RingLayout.allowedSlotCounts.contains { $0 > layout.slotCount }
+    }
+
+    private func place(_ info: PluginInfo) {
+        updateLayout { layout in
+            if let empty = layout.slots.firstIndex(where: { $0 == nil }) {
+                layout.place(info.id, at: empty)
+            } else if let next = RingLayout.allowedSlotCounts.first(where: { $0 > layout.slotCount }) {
+                let index = layout.slotCount
+                layout.setSlotCount(next)
+                layout.place(info.id, at: index)
+            }
+        }
+        suggestionRevision += 1
+    }
+
+    private func suggestionBanner(_ info: PluginInfo) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Image(systemName: "lightbulb")
+                .foregroundStyle(.secondary)
+            Text("「\(info.name)」常从「全部功能」里用，可以放到圆盘上。")
+                .font(.callout)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 4)
+            Button("放到圆盘") { place(info) }
+                .disabled(!canPlace(layout))
+                .help(canPlace(layout) ? "" : String(localized: "圆盘已经满了，先拖掉一个功能"))
+            Button {
+                PluginUsage.shared.dismissSuggestion(info.id)
+                suggestionRevision += 1
+            } label: {
+                Image(systemName: "xmark")
+            }
+            .buttonStyle(.borderless)
+            .help("不再提示这个功能")
+            .accessibilityLabel(Text("不再提示这个功能"))
+        }
+        .controlSize(.small)
+        .padding(8)
+        .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 8))
+    }
+
     var body: some View {
         HStack(alignment: .top, spacing: 20) {
             VStack(alignment: .leading, spacing: 8) {
+                if let suggestion {
+                    suggestionBanner(suggestion)
+                }
                 Text("已安装的功能")
                     .font(.headline)
                 Text("拖到右边的格子上放置；拖到已占用的格子会互换位置。")
