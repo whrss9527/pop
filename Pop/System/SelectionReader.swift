@@ -1,6 +1,7 @@
 import AppKit
 import ApplicationServices
 import Carbon.HIToolbox
+import os
 
 /// 读取前台 App 里选中的内容，按以下顺序兜底：
 /// 1. 辅助功能接口直接读选中文字：原生 App 又快又准，不碰剪贴板；
@@ -11,6 +12,9 @@ import Carbon.HIToolbox
 /// 所有辅助功能调用都是跨进程同步调用，放在后台队列里执行，不阻塞主线程（也就不会拖慢事件拦截）。
 final class SelectionReader: @unchecked Sendable {
     private let queue = DispatchQueue(label: "io.github.whrss9527.pop.selection", qos: .userInitiated)
+    private static let log = Logger(subsystem: Bundle.main.bundleIdentifier ?? "Pop", category: "selection")
+    /// 后台请主线程静音时最多等多久；等不到就不静音
+    private static let muteWait: TimeInterval = 0.2
     /// 触发拷贝后等待剪贴板变化的最长时间
     private let copyTimeout: TimeInterval
 
@@ -142,7 +146,7 @@ final class SelectionReader: @unchecked Sendable {
         let snapshot = PasteboardSnapshot(pasteboard)
         let before = pasteboard.changeCount
 
-        let mutedVolume: Int? = muteAlerts ? DispatchQueue.main.sync { MainActor.assumeIsolated { AlertVolume.mute() } } : nil
+        let mutedVolume: Int? = muteAlerts ? muteAlertsOnMain() : nil
         defer {
             if let mutedVolume {
                 // 稍等一下再恢复，确保可能出现的提示音已经被静音吞掉。
@@ -164,6 +168,25 @@ final class SelectionReader: @unchecked Sendable {
         let content = read(pasteboard)
         snapshot.restore(to: pasteboard)
         return content
+    }
+
+    /// 交给主线程静音，不在后台用 main.sync 干等主线程。
+    private func muteAlertsOnMain() -> Int? {
+        let request = MainThreadRequest<Int?>()
+        let started = Date()
+        DispatchQueue.main.async {
+            guard request.begin() else { return }
+            request.finish(MainActor.assumeIsolated { AlertVolume.mute() })
+        }
+        let result = request.wait(timeout: Self.muteWait)
+        let outcome: String
+        switch result {
+        case nil: outcome = "主线程没空，没有静音"
+        case .some(nil): outcome = "提示音量是 0，不用静音"
+        case .some(.some): outcome = "已静音"
+        }
+        Self.log.info("模拟拷贝前：\(outcome, privacy: .public)，等了 \(Int(Date().timeIntervalSince(started) * 1000)) 毫秒")
+        return result ?? nil
     }
 
     static func richContent(from pasteboard: NSPasteboard) -> RichSelection? {
@@ -248,6 +271,54 @@ struct PasteboardSnapshot {
             return item
         }
         pasteboard.writeObjects(restored)
+    }
+}
+
+/// 后台线程交给主线程做的一件事：到时还没开始就作废，主线程不会再做；已经开始的一定等它做完。
+final class MainThreadRequest<Value>: @unchecked Sendable {
+    private enum State {
+        case waiting, running, done(Value), abandoned
+    }
+
+    private let condition = NSCondition()
+    private var state = State.waiting
+
+    /// 主线程动手前调用；后台已经放弃时返回 false，不要再做
+    func begin() -> Bool {
+        condition.lock()
+        defer { condition.unlock() }
+        guard case .waiting = state else { return false }
+        state = .running
+        return true
+    }
+
+    func finish(_ value: Value) {
+        condition.lock()
+        state = .done(value)
+        condition.broadcast()
+        condition.unlock()
+    }
+
+    /// 最多等 timeout 让主线程开始；没开始就作废并返回 nil。开始了就一直等到做完。
+    func wait(timeout: TimeInterval) -> Value? {
+        condition.lock()
+        defer { condition.unlock() }
+        let deadline = Date().addingTimeInterval(timeout)
+        while true {
+            switch state {
+            case .done(let value):
+                return value
+            case .abandoned:
+                return nil
+            case .running:
+                condition.wait()
+            case .waiting:
+                if !condition.wait(until: deadline), case .waiting = state {
+                    state = .abandoned
+                    return nil
+                }
+            }
+        }
     }
 }
 
