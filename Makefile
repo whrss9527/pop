@@ -27,7 +27,7 @@ release:
 	gh workflow run release.yml -f version=$(VERSION) -f prerelease=$(if $(BETA),true,false)
 	@echo "已开始发布，进度见：gh run watch 或 GitHub 的 Actions 页面"
 
-# 生成一张自签名的代码签名证书（让更新后不用重新授权辅助功能），见 README「签名与公证」
+# 生成一张自签名的代码签名证书（让更新后不用重新授权辅助功能），见 docs/development.zh-CN.md「签名与公证」
 signing-certificate:
 	scripts/create-signing-certificate.sh
 
