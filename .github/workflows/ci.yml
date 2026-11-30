@@ -85,6 +85,16 @@ jobs:
       - name: Check rendering measurement protocol
         run: python3 -m unittest discover -s scripts -p 'test_emoji_render_probe.py'
 
+      - name: Check App Store scripts
+        run: python3 -m unittest discover -s scripts -p 'test_app_store_connect.py'
+
+      - name: Check overlay observer
+        run: python3 -m unittest discover -s scripts -p 'test_overlay_observer.py'
+
+      # CHANGELOG 顶部是版本号时必须和 project.yml 的 MARKETING_VERSION 一致；在分支上就检查，不等到 main 发版才失败
+      - name: Check version consistency
+        run: echo '[]' | python3 scripts/release-plan.py plan > /dev/null
+
       - name: Check translations
         if: always()
         run: python3 scripts/check-localization.py --stringsdata ~/Library/Developer/Xcode/DerivedData --list-missing
