@@ -51,6 +51,9 @@ final class Updater: ObservableObject {
     private let defaults: UserDefaults
     private var timer: Timer?
     private var installTask: Task<Void, Never>?
+    /// 新版本标签和从当前版本到它之间每一版的更新记录（新的在前）；每个标签只取一次
+    @Published private var intermediate: (tag: String, releases: [Changelog.Release])?
+    private var intermediateTask: Task<Void, Never>?
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
@@ -162,6 +165,8 @@ final class Updater: ObservableObject {
                 phase = .upToDate
                 return nil
             }
+            // 跳过的版本也取：之后点「查看」还要看
+            loadIntermediateChanges(since: current, upTo: latest)
             if !manual, latest.version == skippedVersion {
                 UpdateLog.info("有新版本 \(latest.version)，之前选择过跳过")
                 phase = .skipped(latest)
@@ -183,6 +188,25 @@ final class Updater: ObservableObject {
                 checkError = String(localized: "检查更新失败：\(error.localizedDescription)")
             }
             return nil
+        }
+    }
+
+    /// 从当前版本到 release 之间每一版的更新记录；还没取到或取不到时为空，界面上显示这一版的发布说明。
+    func intermediateChanges(upTo release: ReleaseInfo) -> [Changelog.Release] {
+        intermediate?.tag == release.tag ? intermediate?.releases ?? [] : []
+    }
+
+    /// 在后台取，不拖慢检查更新；先显示新版本，取到了再换成逐版的记录。
+    private func loadIntermediateChanges(since current: String, upTo release: ReleaseInfo) {
+        guard intermediate?.tag != release.tag, intermediateTask == nil else { return }
+        intermediateTask = Task { [weak self] in
+            defer { self?.intermediateTask = nil }
+            do {
+                let releases = try await UpdateChecker.changes(since: current, upTo: release)
+                self?.intermediate = (release.tag, releases)
+            } catch {
+                UpdateLog.info("取 \(release.tag) 的更新记录失败：\(error.localizedDescription)")
+            }
         }
     }
 
