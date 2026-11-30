@@ -126,20 +126,21 @@ enum EncryptedImage {
     }
 
     /// 映像是不是加密的（hdiutil isencrypted）
-    /// 刚做好的映像有时还被系统占着，hdiutil 会出错退出：等半秒再看，最多看三次。超时的不再等
+    /// 刚做好的映像有时还被系统占着，hdiutil 报错或没有输出：隔一会儿再问，前后约 8 秒；明确回答 NO 才算没加密，超时的不再等
     static func isEncrypted(_ image: URL) async -> Bool {
-        for attempt in 0..<3 {
-            if attempt > 0 {
-                try? await Task.sleep(for: .milliseconds(500))
+        for delay in [0, 250, 500, 1000, 2000, 4000] {
+            if delay > 0 {
+                try? await Task.sleep(for: .milliseconds(delay))
             }
             guard case .success(let run) = await ProcessRunner.run(URL(fileURLWithPath: "/usr/bin/hdiutil"),
                                                                    arguments: ["isencrypted", image.path(percentEncoded: false)],
-                                                                   stdin: nil, environment: [:], timeout: 60) else { return false }
-            if run.status == 0 {
-                return run.stdout.contains("encrypted: YES")
-            }
+                                                                   stdin: nil, environment: [:], timeout: 60) else { continue }
             if run.timedOut {
                 return false
+            }
+            if run.status == 0 {
+                if run.stdout.contains("encrypted: YES") { return true }
+                if run.stdout.contains("encrypted: NO") { return false }
             }
         }
         return false
