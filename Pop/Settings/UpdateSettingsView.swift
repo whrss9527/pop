@@ -24,8 +24,7 @@ struct UpdateSettingsView: View {
                 }
             }
 
-            // 更新记录只有中文，中文界面才列出来
-            let recent = Localization.isChinese ? Changelog.recent(current: UpdateChecker.currentVersion, releases: Changelog.bundled) : []
+            let recent = Changelog.recent(current: UpdateChecker.currentVersion, releases: Changelog.bundled)
             if !recent.isEmpty {
                 Section(recent.count > 1 ? String(localized: "这几版更新了什么") : String(localized: "这一版更新了什么")) {
                     ChangelogNotes(releases: recent)

@@ -1,7 +1,7 @@
 import Foundation
 
-/// App 里带着的更新记录（仓库根目录的 CHANGELOG.md）：更新后第一次启动告诉用户这一版新增了什么，「更新」页里也能看。
-/// 更新记录只有中文：英文界面的通知只说更新到了哪一版，点开看网页上的版本说明
+/// App 里带着的更新记录（仓库根目录的 CHANGELOG.md 和 CHANGELOG.en.md）：更新后第一次启动告诉用户这一版新增了什么，「更新」页里也能看。
+/// 英文界面用英文的记录，还没有英文的版本（0.74.0 以前）用中文的。
 enum Changelog {
     struct Release: Equatable {
         let version: String
@@ -89,11 +89,6 @@ enum Changelog {
             : String(localized: "新增：\(shown)。点这里看更新内容。")
     }
 
-    /// 网页上这一版的说明
-    static func releasePage(_ version: String) -> URL {
-        URL(string: "https://github.com/\(UpdateChecker.repository)/releases/tag/v\(version)") ?? UpdateChecker.releasesPageURL
-    }
-
     /// 启动时调用：刚更新过（这次的版本比上次启动的新）就返回要告诉用户的话，第一次装或者降级返回 nil。顺便记下这次的版本
     static func whatsNew(current: String, releases all: [Release], defaults: UserDefaults = .standard) -> String? {
         let previous = defaults.string(forKey: lastVersionKey)
@@ -128,10 +123,21 @@ enum Changelog {
         return parse(text.replacingCharacters(in: range, with: "## \(current)"))
     }
 
-    /// App 里带着的更新记录
+    /// App 里带着的更新记录，按界面语言
     static let bundled: [Release] = {
-        guard let url = Bundle.main.url(forResource: "CHANGELOG", withExtension: "md"),
+        let chinese = load("CHANGELOG")
+        return Localization.isChinese ? chinese : localized(chinese, english: load("CHANGELOG.en"))
+    }()
+
+    static func load(_ name: String) -> [Release] {
+        guard let url = Bundle.main.url(forResource: name, withExtension: "md"),
               let text = try? String(contentsOf: url, encoding: .utf8) else { return [] }
         return forBuild(text, current: UpdateChecker.currentVersion)
-    }()
+    }
+
+    /// 有英文的版本换成英文，没有的保留中文
+    static func localized(_ chinese: [Release], english: [Release]) -> [Release] {
+        let byVersion = Dictionary(english.map { ($0.version, $0) }, uniquingKeysWith: { first, _ in first })
+        return chinese.map { byVersion[$0.version] ?? $0 }
+    }
 }

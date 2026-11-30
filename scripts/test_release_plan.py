@@ -44,6 +44,16 @@ class ReleasePlanTests(unittest.TestCase):
         self.assertEqual(module.plan("## 0.69.0", "0.69.0", [], self.now, "schedule", 15),
                          dict(version="0.69.0", beta=""))
 
+    def test_english_changelog_heading_matches_the_chinese_one(self):
+        module.check_english("## 未发布\n", "# Changelog\n\nintro\n\n## Unreleased\n")
+        module.check_english("## 0.74.0（2026-12-01）\n", "## 0.74.0 (2026-12-01)\n")
+        with self.assertRaises(ValueError):
+            module.check_english("## 0.74.0（2026-12-01）\n", "## Unreleased\n")
+        with self.assertRaises(ValueError):
+            module.check_english("## 未发布\n", "## 0.74.0\n")
+        with self.assertRaises(ValueError):
+            module.check_english("## 0.74.0\n", "## 0.73.0\n")
+
     def test_malformed_or_mismatched_versions_stop_publication(self):
         for text, version in [("## 说明", "0.69.0"), ("## 0.69.0", "0.68.0"), ("## 未发布", "bad")]:
             with self.assertRaises(ValueError):
