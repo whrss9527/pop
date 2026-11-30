@@ -18,6 +18,44 @@ final class ClipboardStoreTests: XCTestCase {
         ClipboardCapture(kind: .text, text: value, sourceApp: source)
     }
 
+    func testDamagedDatabaseIsSetAsideAndRebuilt() throws {
+        let images = directory.appending(path: "Images", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: images, withIntermediateDirectories: true)
+        let garbage = Data("这不是一个数据库".utf8) + Data(repeating: 0x5A, count: 4096)
+        try garbage.write(to: directory.appending(path: "history.sqlite"))
+        try Data([1, 2, 3]).write(to: images.appending(path: "old.png"))
+
+        let store = ClipboardStore(directory: directory)
+        XCTAssertNil(store.openError)
+        XCTAssertTrue(store.isAvailable)
+        let name = try XCTUnwrap(store.damagedCopyName)
+        XCTAssertTrue(name.hasPrefix("history-损坏-") && name.hasSuffix(".sqlite"), name)
+        XCTAssertEqual(try Data(contentsOf: directory.appending(path: name)), garbage)
+        let stamp = name.dropFirst("history-损坏-".count).dropLast(".sqlite".count)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: directory.appending(path: "Images-损坏-\(stamp)/old.png").path(percentEncoded: false)))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: images.appending(path: "old.png").path(percentEncoded: false)))
+
+        let id = try XCTUnwrap(store.add(text("重新开始")))
+        XCTAssertEqual(ClipboardStore(directory: directory).items().map(\.id), [id])
+        XCTAssertNil(ClipboardStore(directory: directory).damagedCopyName)
+    }
+
+    func testDeletedTextDoesNotStayInTheDatabaseFiles() throws {
+        let store = ClipboardStore(directory: directory)
+        let marker = "pop-secret-\(UUID().uuidString)"
+        let id = try XCTUnwrap(store.add(text(marker)))
+        _ = try XCTUnwrap(store.add(text("留下来的")))
+        store.delete(id: id)
+        let files = try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
+            .filter { $0.lastPathComponent.hasPrefix("history.sqlite") }
+        XCTAssertFalse(files.isEmpty)
+        for file in files {
+            let data = try Data(contentsOf: file)
+            XCTAssertNil(data.range(of: Data(marker.utf8)), file.lastPathComponent)
+        }
+        XCTAssertEqual(store.items().map(\.text), ["留下来的"])
+    }
+
     func testAddDeduplicateAndSearch() throws {
         let store = ClipboardStore(directory: directory)
         XCTAssertTrue(store.isAvailable)
