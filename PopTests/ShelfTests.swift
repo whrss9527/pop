@@ -145,6 +145,49 @@ final class PluginUsageTests: XCTestCase {
         XCTAssertEqual(ordered.recentCount, 2)
     }
 
+    func testFrecencyPrefersFrequentUseOnThisKindOfContent() {
+        let usage = PluginUsage(defaults: defaults)
+        let now = Date()
+        for _ in 0..<3 { usage.record("translate", kinds: [.foreignText, .text], at: now.addingTimeInterval(-3600)) }
+        for _ in 0..<6 { usage.record("calculate", kinds: [.math], at: now.addingTimeInterval(-3600)) }
+        usage.record("copyPlain", kinds: [.text], at: now)
+        // 外文：用在外文上的次数算满，别的类型只算四分之一
+        XCTAssertEqual(usage.ranked(for: [.foreignText, .text], now: now), ["translate", "calculate", "copyPlain"])
+        XCTAssertEqual(usage.ranked(for: [.math], now: now).first, "calculate")
+        // 很久以前用得多的排在最近用得少的后面
+        let later = now.addingTimeInterval(100 * 24 * 3600)
+        usage.record("copyPlain", kinds: [.text], at: later)
+        XCTAssertEqual(usage.ranked(for: [.text], now: later).first, "copyPlain")
+        XCTAssertEqual(usage.ranked(for: [.text], limit: 1, now: later), ["copyPlain"])
+    }
+
+    func testSuggestsChooserFavoritesThatAreNotOnTheRing() {
+        let usage = PluginUsage(defaults: defaults)
+        for _ in 0..<(PluginUsage.suggestionThreshold - 1) { usage.record("ocr", fromChooser: true) }
+        for _ in 0..<10 { usage.record("ring", fromChooser: false) }
+        XCTAssertEqual(usage.suggestions(excluding: []), [])
+        usage.record("ocr", fromChooser: true)
+        XCTAssertEqual(usage.suggestions(excluding: []), ["ocr"])
+        XCTAssertEqual(usage.suggestions(excluding: ["ocr"]), [])
+        usage.dismissSuggestion("ocr")
+        XCTAssertEqual(usage.suggestions(excluding: []), [])
+        usage.clear()
+        XCTAssertTrue(usage.stats.isEmpty)
+        XCTAssertTrue(usage.lastUsed.isEmpty)
+    }
+
+    func testTurningLearningOffStopsRecordingAndRanking() {
+        let usage = PluginUsage(defaults: defaults)
+        usage.record("a", kinds: [.text])
+        usage.isLearning = false
+        usage.record("b", kinds: [.text])
+        XCTAssertNil(usage.stats["b"])
+        XCTAssertEqual(usage.ranked(for: [.text]), [])
+        XCTAssertEqual(usage.suggestions(excluding: []), [])
+        usage.isLearning = true
+        XCTAssertEqual(usage.ranked(for: [.text]), ["a"])
+    }
+
     func testKeepsOnlyTheNewest() {
         let usage = PluginUsage(defaults: defaults)
         let now = Date()

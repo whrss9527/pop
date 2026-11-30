@@ -1600,6 +1600,13 @@
 "排除的 App" = "Excluded Apps";
 "在这些 App 里不响应鼠标唤起，比如依赖右键拖拽的游戏、远程桌面和虚拟机。" = "The mouse trigger is ignored in these apps, e.g. games that use right-dragging, remote desktops and virtual machines.";
 "登录时自动启动" = "Open at login";
+"按使用习惯把常用的功能排在「全部功能」前面" = "Put the actions you use most at the top of All Actions";
+"清空功能使用记录" = "Clear Action Usage History";
+"使用记录只存在这台 Mac 上，不同步，也不在导出的设置里" = "Usage history stays on this Mac. It isn’t synced or included in exported settings.";
+"「%@」常从「全部功能」里用，可以放到圆盘上。" = "You often use “%@” from All Actions. Put it on the ring?";
+"放到圆盘" = "Put on Ring";
+"圆盘已经满了，先拖掉一个功能" = "The ring is full. Drag an action off first.";
+"不再提示这个功能" = "Don’t suggest this action again";
 "恢复默认设置" = "Restore Defaults";
 "在圆心松开时圆盘保持打开，可以再用鼠标点选，点圆心或按 Esc 关闭。" = "Releasing in the center keeps the ring open so you can click an action; click the center or press Esc to close it.";
 "在圆心松开就关闭圆盘；想松开后再用鼠标点选的话，打开「松开右键后圆盘保持打开」。" = "Releasing in the center closes the ring. To click an action after releasing, turn on “Keep the ring open after releasing the button”.";
