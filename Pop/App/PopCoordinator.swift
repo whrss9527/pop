@@ -1483,7 +1483,8 @@ final class PopCoordinator: MouseTriggerDelegate {
         }
         // 这类内容上常用的排在前面，⌘1–5 就能直接选到；还没有次数记录时按最近用过的排
         let usage = PluginUsage.shared
-        let ranked = usage.ranked(for: content.kinds)
+        let applicable = Set(plugins.map(\.id))
+        let ranked = Array(usage.ranked(for: content.kinds, limit: PluginUsage.capacity).filter(applicable.contains).prefix(5))
         let ordered = PluginUsage.ordered(plugins, recent: usage.isLearning && ranked.isEmpty ? usage.recent() : ranked)
         // 这台 Mac 上没装的插件包：搜索时也列出来，点一下装上
         let available = PluginCatalog.all.filter { !PluginBundles.shared.isLoaded($0.id) }
