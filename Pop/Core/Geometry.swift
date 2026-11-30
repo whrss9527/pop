@@ -167,6 +167,8 @@ struct RingPlacement: Equatable {
     private static let epsilon: CGFloat = 0.000_000_1
     private static let turn = Double.pi * 2
     private static let innerRadius: CGFloat = 38
+    /// 靠边圆盘的半径上限相对整圆自然半径的倍数。
+    static let edgeRadiusFactor: CGFloat = 1.5
 
     init(slotCount: Int, anchor: CGPoint, safeFrame: CGRect,
          excludedFrames: [CGRect] = [], displayScale: CGFloat = 1,
@@ -200,10 +202,19 @@ struct RingPlacement: Equatable {
                 }
             }
             if solution == nil {
-                for capacity in stride(from: count, through: 1, by: -1) {
-                    if let found = solver.solve(count: capacity) {
-                        solution = found
-                        break
+                // 靠边时半径不超过整圆自然半径的固定倍数，放不下的收进「更多」。
+                // 上限内连三个按钮（两个功能加「更多」）都放不下时放开半径，只保留三个按钮。
+                var limited = solver
+                limited.radiusLimit = floor(solver.naturalRadius * Self.edgeRadiusFactor * scale) / scale
+                let fewest = min(count, 3)
+                let attempts = [(limited, stride(from: count, through: fewest, by: -1)),
+                                (solver, stride(from: fewest, through: 1, by: -1))]
+                for (candidate, capacities) in attempts where solution == nil {
+                    for capacity in capacities {
+                        if let found = candidate.solve(count: capacity) {
+                            solution = found
+                            break
+                        }
                     }
                 }
             }
@@ -296,6 +307,7 @@ struct RingPlacement: Equatable {
         let scale: CGFloat
         let originalCount: Int
         let preferredOrder: [Int]?
+        var radiusLimit: CGFloat?
         var half: CGSize { CGSize(width: size.width / 2, height: size.height / 2) }
         var collisionHalf: CGSize {
             CGSize(width: half.width + RingButtonMetrics.gap / 2,
@@ -344,12 +356,20 @@ struct RingPlacement: Equatable {
             return radius
         }
 
+        /// 全部动作排成整圆时的半径，与屏幕位置无关。
+        var naturalRadius: CGFloat {
+            let reference = RingGeometry(slotCount: originalCount,
+                                         outerRadius: RingGeometry.outerRadius(forSlotCount: originalCount))
+            return regularRadius(originalRadius: reference.labelRadius, angles: nominalAngles(count: originalCount))
+        }
+
         func solve(count: Int) -> Solution? {
             let centers = centerBounds
             guard centers.width >= -RingPlacement.epsilon, centers.height >= -RingPlacement.epsilon else { return nil }
             let corners = [CGPoint(x: centers.minX, y: centers.minY), CGPoint(x: centers.maxX, y: centers.minY),
                            CGPoint(x: centers.maxX, y: centers.maxY), CGPoint(x: centers.minX, y: centers.maxY)]
-            let maximum = corners.map { hypot($0.x - anchor.x, $0.y - anchor.y) }.max() ?? 0
+            let reachable = corners.map { hypot($0.x - anchor.x, $0.y - anchor.y) }.max() ?? 0
+            let maximum = min(reachable, radiusLimit ?? reachable)
             // 按钮包含这个内切圆，因此这是由可点面积推导的必要下界，不是样式半径。
             var minimum = RingPlacement.innerRadius + min(half.width, half.height)
             if count > 1 {

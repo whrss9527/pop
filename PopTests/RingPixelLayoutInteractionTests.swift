@@ -16,11 +16,11 @@ final class RingPixelLayoutInteractionTests: XCTestCase {
     private func rotatedRing(content: ClassifiedContent? = .empty) throws -> RingViewModel {
         let screen = CGRect(x: 0, y: 0, width: 1440, height: 900)
         let ring = makeRing(content: content)
-        ring.freezePlacement(anchor: CGPoint(x: screen.minX, y: screen.midY), safeFrame: screen, displayScale: 2)
+        ring.freezePlacement(anchor: CGPoint(x: screen.minX + 60, y: screen.midY), safeFrame: screen, displayScale: 2)
         let placement = try XCTUnwrap(ring.placement)
-        XCTAssertFalse(placement.hasOverflow, "普通屏幕有实际空间时保留全部八个入口")
+        XCTAssertFalse(placement.hasOverflow, "离左边缘 60 点时半径上限内保留全部八个入口")
         XCTAssertNotEqual(placement.displayOrder, Array(0..<8),
-                          "固定左边缘场景必须覆盖物理顺序与原始编号不同的交互")
+                          "靠左边缘场景必须覆盖物理顺序与原始编号不同的交互")
         return ring
     }
 

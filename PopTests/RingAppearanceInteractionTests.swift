@@ -35,7 +35,7 @@ final class RingAppearanceInteractionTests: XCTestCase {
     func testAppearanceAndAliasStayFrozenThroughContentCommitAndReturn() throws {
         var configuration = layout(RingAppearance(shape: .circle, scale: 1.2))
         let ring = model(configuration, content: nil)
-        ring.freezePlacement(anchor: CGPoint(x: 0, y: 450), safeFrame: screen, displayScale: 2)
+        ring.freezePlacement(anchor: CGPoint(x: 60, y: 450), safeFrame: screen, displayScale: 2)
         let frozen = try XCTUnwrap(ring.placement)
         let ids = ring.visibleSlots.map(\.id)
         XCTAssertEqual(frozen.appearance, configuration.appearance.normalized)
