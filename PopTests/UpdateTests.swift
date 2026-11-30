@@ -95,6 +95,39 @@ final class UpdateCheckerTests: XCTestCase {
         XCTAssertTrue(UpdateNotificationGate.claim(defaults: restartedDefaults, now: first.addingTimeInterval(3600), calendar: calendar))
     }
 
+    func testChangelogURLUsesTheContentsAPIAtTheReleaseTag() {
+        XCTAssertEqual(UpdateChecker.changelogURL(tag: "v0.74.0")?.absoluteString,
+                       "https://api.github.com/repos/whrss9527/pop/contents/CHANGELOG.md?ref=v0.74.0")
+        XCTAssertEqual(UpdateChecker.changelogURL(tag: "v0.74.0-beta.700")?.absoluteString,
+                       "https://api.github.com/repos/whrss9527/pop/contents/CHANGELOG.md?ref=v0.74.0-beta.700")
+    }
+
+    func testIntermediateChangesSpanEveryVersionAfterTheRunningOne() {
+        let older = """
+        ## 0.73.1（2026-12-01）
+
+        - 三
+
+        ## 0.73.0（2026-11-30）
+
+        - 二
+
+        ## 0.72.0（2026-11-05）
+
+        - 一
+        """
+        // 正式版标签上顶部就是这一版
+        let stable = "# 更新记录\n\n## 0.74.0（2026-12-02）\n\n- 四\n\n" + older
+        XCTAssertEqual(UpdateChecker.changes(in: stable, since: "0.72.0", upTo: "0.74.0").map(\.version), ["0.74.0", "0.73.1", "0.73.0"])
+        XCTAssertEqual(UpdateChecker.changes(in: stable, since: "0.73.0-beta.616", upTo: "0.74.0").map(\.version), ["0.74.0", "0.73.1", "0.73.0"])
+        XCTAssertEqual(UpdateChecker.changes(in: stable, since: "0.74.0", upTo: "0.74.0").map(\.version), [])
+        // 测试版标签上的「未发布」算作这个测试版
+        let beta = "# 更新记录\n\n## 未发布\n\n- 还没发布\n\n" + older
+        let changes = UpdateChecker.changes(in: beta, since: "0.73.0", upTo: "0.74.0-beta.705")
+        XCTAssertEqual(changes.map(\.version), ["0.74.0-beta.705", "0.73.1"])
+        XCTAssertEqual(changes.first?.notes, "- 还没发布")
+    }
+
     func testVersionComparison() {
         XCTAssertTrue(UpdateChecker.isNewer("0.3.0", than: "0.2.9"))
         XCTAssertTrue(UpdateChecker.isNewer("0.69.0-beta.10", than: "0.69.0-beta.2"))
