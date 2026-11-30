@@ -20,6 +20,16 @@ struct VisualEffectBackground: NSViewRepresentable {
     }
 }
 
+/// macOS 26 上是否用系统 Liquid Glass（需要用 Xcode 26 编译）。
+enum SystemGlass {
+    static var isEnabled: Bool {
+        #if compiler(>=6.2)
+        if #available(macOS 26, *) { return OverlayRenderProbe.current != .legacyGlass }
+        #endif
+        return false
+    }
+}
+
 /// 浮窗的玻璃质感。
 /// macOS 26 上用系统的 Liquid Glass（需要用 Xcode 26 编译）；更早的系统用窗口后面的模糊，
 /// 再加顶部一层高光和一圈亮边，看起来像一块玻璃。
@@ -30,7 +40,7 @@ struct GlassSurface<S: InsettableShape>: ViewModifier {
     @ViewBuilder
     func body(content: Content) -> some View {
         #if compiler(>=6.2)
-        if #available(macOS 26, *), OverlayRenderProbe.current != .legacyGlass {
+        if #available(macOS 26, *), SystemGlass.isEnabled {
             content.glassEffect(tint.map { Glass.regular.tint($0) } ?? .regular, in: shape)
         } else {
             blurred(content)
