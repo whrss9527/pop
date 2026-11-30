@@ -262,7 +262,7 @@ struct RingMenuView: View {
                     .font(.system(size: 10, weight: .medium))
                     .foregroundStyle(RingPalette(isDark: colorScheme == .dark).primary)
                     .frame(width: cancel.width, height: cancel.height)
-                    .background { RingSurface(shape: Circle()) }
+                    .modifier(RingSurfaceModifier(shape: Circle()))
                     .position(x: cancel.midX - placement.frame.minX, y: placement.frame.maxY - cancel.midY)
                     .opacity(phase == .shown ? 1 : 0)
                     .animation(Motion.content, value: phase)
@@ -348,7 +348,6 @@ struct RingMenuView: View {
     private func hub(phase: OverlayPresentation.Phase) -> some View {
         let diameter = model.geometry.innerRadius * 2 - 4
         return ZStack {
-            RingSurface(shape: Circle())
             if let hovered = model.hovered {
                 // 圆心边上的小点指着当前的格子，跟着高亮一起转
                 let enabled = model.isOverflow(hovered) || (model.slots.indices.contains(hovered) && model.slots[hovered].enabled)
@@ -377,6 +376,7 @@ struct RingMenuView: View {
             }
         }
         .frame(width: diameter, height: diameter)
+        .modifier(RingSurfaceModifier(shape: Circle()))
         .scaleEffect(reduceMotion || phase != .entering ? 1 : 0.88)
         .opacity(phase == .shown ? 1 : 0)
         .animation(phase == .shown ? Motion.ringOpen : Motion.exit, value: phase)
@@ -403,7 +403,7 @@ struct RingMenuView: View {
         }
         .padding(.horizontal, 8)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background { RingSurface(shape: RoundedRectangle(cornerRadius: 10, style: .continuous)) }
+        .modifier(RingSurfaceModifier(shape: RoundedRectangle(cornerRadius: 10, style: .continuous)))
         .opacity(phase == .shown ? 1 : 0)
         .animation(Motion.content, value: model.isLoading)
         .animation(Motion.content, value: model.center)
@@ -474,7 +474,7 @@ struct RingPalette {
     var surface: Color { Color(white: surfaceLevel) }
     var foreground: Color { Color(white: foregroundLevel) }
 
-    /// 系统玻璃上用分层颜色，跟着玻璃的明暗变化；其他情况按外观固定深浅。
+    /// 系统玻璃上用分层颜色，由玻璃决定明暗；其他情况按外观固定深浅。
     var primary: AnyShapeStyle { SystemGlass.isEnabled ? AnyShapeStyle(.primary) : AnyShapeStyle(foreground) }
     var muted: AnyShapeStyle {
         SystemGlass.isEnabled ? AnyShapeStyle(.secondary) : AnyShapeStyle(foreground.opacity(Self.mutedOpacity))
@@ -511,27 +511,34 @@ extension EnvironmentValues {
     }
 }
 
+/// macOS 26 上用系统玻璃包住内容；其他情况在内容后面铺模糊底。
+/// 文字和图标必须在 glassEffect 的内容里，放在玻璃旁边的同级视图不会跟着玻璃调整明暗。
+private struct RingSurfaceModifier<Surface: InsettableShape>: ViewModifier {
+    let shape: Surface
+    var glassTint: Color? = nil
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        #if compiler(>=6.2)
+        if #available(macOS 26, *), SystemGlass.isEnabled {
+            content.glassEffect(glassTint.map { Glass.regular.tint($0) } ?? .regular, in: shape)
+        } else {
+            content.background { RingSurface(shape: shape) }
+        }
+        #else
+        content.background { RingSurface(shape: shape) }
+        #endif
+    }
+}
+
+/// 更早的系统上圆盘的模糊底。
 private struct RingSurface<Surface: InsettableShape>: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.ringBackdropBlending) private var blendingMode
     let shape: Surface
     var tintOpacity: Double = RingPalette.surfaceOpacity
-    var glassTint: Color? = nil
 
-    @ViewBuilder
     var body: some View {
-        #if compiler(>=6.2)
-        if #available(macOS 26, *), SystemGlass.isEnabled {
-            Color.clear.glassEffect(glassTint.map { Glass.regular.tint($0) } ?? .regular, in: shape)
-        } else {
-            blurred
-        }
-        #else
-        blurred
-        #endif
-    }
-
-    private var blurred: some View {
         let palette = RingPalette(isDark: colorScheme == .dark)
         return ZStack {
             VisualEffectBackground(material: .hudWindow, blendingMode: blendingMode)
@@ -583,21 +590,16 @@ private struct RingSlotLabel: View {
     let appearance: RingAppearance
     let content: RingLabelContentLayout
 
-    /// 系统玻璃上，用不了的格子和空格子不铺玻璃，只留一圈轮廓。
-    private var outlineOnly: Bool {
-        SystemGlass.isEnabled && !slot.enabled && !isLoading && !slot.isOverflow && slot.pendingPackage == nil
-    }
-
     var body: some View {
         let isCommitted = committed == slot.id
         let active = (isHovered && slot.enabled) || isCommitted
         let dimmed = committed != nil && !isCommitted
         let palette = RingPalette(isDark: colorScheme == .dark)
         let foregroundOpacity = (isLoading && !slot.isOverflow) || !slot.enabled || dimmed ? RingPalette.mutedOpacity : 1
-        let foreground = outlineOnly ? palette.unavailable
-            : (foregroundOpacity < 1 ? palette.muted : palette.primary)
+        let unavailable = !slot.enabled && !isLoading && !slot.isOverflow && slot.pendingPackage == nil
+        let foreground = unavailable ? palette.unavailable : (foregroundOpacity < 1 ? palette.muted : palette.primary)
         let tint = slot.enabled ? Color.accentColor : palette.foreground
-        VStack(spacing: content.spacing) {
+        let label = VStack(spacing: content.spacing) {
             if slot.isOverflow {
                 glyph("ellipsis", active: active, isCommitted: isCommitted)
                 caption(String(localized: "更多"))
@@ -615,9 +617,7 @@ private struct RingSlotLabel: View {
         .frame(width: content.contentSize.width, height: content.contentSize.height)
         .frame(width: metrics.bodySize.width, height: metrics.bodySize.height)
         .foregroundStyle(foreground)
-        .background {
-            surface(tint: tint, active: active, isCommitted: isCommitted)
-        }
+        return surfaced(label, tint: tint, active: active, isCommitted: isCommitted)
         .scaleEffect(reduceMotion ? 1 : (isCommitted ? 0.92 : 1))
         .animation(Motion.ringHover, value: active)
         .animation(Motion.ringCommit, value: isCommitted)
@@ -626,27 +626,26 @@ private struct RingSlotLabel: View {
     }
 
     @ViewBuilder
-    private func surface(tint: Color, active: Bool, isCommitted: Bool) -> some View {
+    private func surfaced<Label: View>(_ label: Label, tint: Color, active: Bool, isCommitted: Bool) -> some View {
         switch appearance.shape {
         case .roundedRectangle:
-            decorated(RoundedRectangle(cornerRadius: metrics.cornerRadius, style: .circular), tint: tint,
+            decorated(label, RoundedRectangle(cornerRadius: metrics.cornerRadius, style: .circular), tint: tint,
                       active: active, isCommitted: isCommitted)
         case .circle:
-            decorated(Circle(), tint: tint, active: active, isCommitted: isCommitted)
+            decorated(label, Circle(), tint: tint, active: active, isCommitted: isCommitted)
         case .square:
-            decorated(Rectangle(), tint: tint, active: active, isCommitted: isCommitted)
+            decorated(label, Rectangle(), tint: tint, active: active, isCommitted: isCommitted)
         }
     }
 
     @ViewBuilder
-    private func decorated<Surface: InsettableShape>(_ shape: Surface, tint: Color, active: Bool,
-                                                    isCommitted: Bool) -> some View {
-        if outlineOnly {
-            shape.strokeBorder(.tertiary, lineWidth: isHovered ? 2 : 1.5)
-        } else if SystemGlass.isEnabled {
-            RingSurface(shape: shape, glassTint: active ? Color.accentColor.opacity(isCommitted ? 0.55 : 0.3) : nil)
+    private func decorated<Label: View, Surface: InsettableShape>(_ label: Label, _ shape: Surface, tint: Color,
+                                                                 active: Bool, isCommitted: Bool) -> some View {
+        if SystemGlass.isEnabled {
+            label.modifier(RingSurfaceModifier(shape: shape,
+                                               glassTint: active ? Color.accentColor.opacity(isCommitted ? 0.55 : 0.3) : nil))
         } else {
-            legacyDecorated(shape, tint: tint, active: active, isCommitted: isCommitted)
+            label.background { legacyDecorated(shape, tint: tint, active: active, isCommitted: isCommitted) }
         }
     }
 
