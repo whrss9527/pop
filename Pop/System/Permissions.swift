@@ -41,23 +41,31 @@ enum Permissions {
     }
 }
 
-/// 轮询辅助功能授权状态（系统没有可靠的授权变化通知）。
+/// 辅助功能授权状态。未授权时每 2 秒查一次，等用户在系统设置里打开开关；授权以后不再轮询，
+/// 系统授权列表变化、Pop 被激活和电脑唤醒时补查，空闲时不再每秒唤醒一次。
 @MainActor
 final class PermissionMonitor: ObservableObject {
     @Published private(set) var isTrusted = Permissions.isAccessibilityTrusted
     /// 鼠标拦截是否已经生效。偶尔刚授权时拦截还建立不起来，需要重启 Pop。
     @Published var isTriggerRunning = false
     private var timer: Timer?
+    private var observers: [(center: NotificationCenter, token: NSObjectProtocol)] = []
+
+    private static let untrustedInterval: TimeInterval = 2
 
     func start() {
-        guard timer == nil else { return }
-        let timer = Timer(timeInterval: 1.0, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated {
-                self?.refresh()
+        guard observers.isEmpty else { return }
+        let distributed = DistributedNotificationCenter.default()
+        // 系统在授权列表变化时发这个通知；记录写进去要一会儿，稍后再查一次
+        observe(distributed, Notification.Name("com.apple.accessibility.api")) { monitor in
+            monitor.refresh()
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak monitor] in
+                MainActor.assumeIsolated { monitor?.refresh() }
             }
         }
-        RunLoop.main.add(timer, forMode: .common)
-        self.timer = timer
+        observe(NotificationCenter.default, NSApplication.didBecomeActiveNotification) { $0.refresh() }
+        observe(NSWorkspace.shared.notificationCenter, NSWorkspace.didWakeNotification) { $0.refresh() }
+        refresh()
     }
 
     func refresh() {
@@ -65,6 +73,27 @@ final class PermissionMonitor: ObservableObject {
         if trusted != isTrusted {
             isTrusted = trusted
         }
+        if trusted {
+            timer?.invalidate()
+            timer = nil
+        } else if timer == nil {
+            let timer = Timer(timeInterval: Self.untrustedInterval, repeats: true) { [weak self] _ in
+                MainActor.assumeIsolated { self?.refresh() }
+            }
+            timer.tolerance = 0.5
+            RunLoop.main.add(timer, forMode: .common)
+            self.timer = timer
+        }
+    }
+
+    private func observe(_ center: NotificationCenter, _ name: Notification.Name, _ handle: @escaping @MainActor (PermissionMonitor) -> Void) {
+        let token = center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                handle(self)
+            }
+        }
+        observers.append((center, token))
     }
 }
 
