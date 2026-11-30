@@ -254,12 +254,13 @@ struct RingMenuView: View {
                 }
             }
             .frame(width: size, height: size)
+            .modifier(RingGlassContainer())
             .position(origin)
 
             if let placement, let cancel = compactCancelFrame {
                 Image(systemName: "xmark")
                     .font(.system(size: 10, weight: .medium))
-                    .foregroundStyle(RingPalette(isDark: colorScheme == .dark).foreground)
+                    .foregroundStyle(RingPalette(isDark: colorScheme == .dark).primary)
                     .frame(width: cancel.width, height: cancel.height)
                     .background { RingSurface(shape: Circle()) }
                     .position(x: cancel.midX - placement.frame.minX, y: placement.frame.maxY - cancel.midY)
@@ -363,7 +364,7 @@ struct RingMenuView: View {
                     if model.isLoading {
                         ProgressView()
                             .controlSize(.small)
-                            .tint(RingPalette(isDark: colorScheme == .dark).foreground)
+                            .tint(SystemGlass.isEnabled ? Color.primary : RingPalette(isDark: colorScheme == .dark).foreground)
                             .transition(.opacity)
                     } else {
                         centerLabel(model.center)
@@ -389,14 +390,14 @@ struct RingMenuView: View {
                 HStack(spacing: 6) {
                     ProgressView().controlSize(.mini)
                     Text("读取中…").font(.system(size: 10, weight: .medium))
-                        .foregroundStyle(palette.foreground.opacity(RingPalette.mutedOpacity))
+                        .foregroundStyle(palette.muted)
                 }
             } else {
                 centerLabel(model.center)
                 if model.center.detail == nil {
                     Text("关闭（Esc）")
                         .font(.system(size: 9))
-                        .foregroundStyle(palette.foreground.opacity(RingPalette.mutedOpacity))
+                        .foregroundStyle(palette.muted)
                 }
             }
         }
@@ -414,7 +415,7 @@ struct RingMenuView: View {
     /// 圆心保留功能名称与不可用原因。
     private func centerLabel(_ center: RingViewModel.Center) -> some View {
         let palette = RingPalette(isDark: colorScheme == .dark)
-        let tint = palette.foreground.opacity(center.enabled ? 1 : RingPalette.mutedOpacity)
+        let tint = center.enabled ? palette.primary : palette.muted
         let size: CGFloat = center.isFunction ? (isEdge ? 12 : 11) : (isEdge ? 11 : 10)
         let weight: Font.Weight = center.isFunction ? .semibold : .medium
         return VStack(spacing: 2) {
@@ -425,7 +426,7 @@ struct RingMenuView: View {
             if let detail = center.detail {
                 Text(detail)
                     .font(.system(size: 9))
-                    .foregroundStyle(palette.foreground.opacity(RingPalette.mutedOpacity))
+                    .foregroundStyle(palette.muted)
                     .lineLimit(isEdge ? 1 : 2)
             }
         }
@@ -472,6 +473,31 @@ struct RingPalette {
     var foregroundLevel: Double { isDark ? 0.96 : 0.08 }
     var surface: Color { Color(white: surfaceLevel) }
     var foreground: Color { Color(white: foregroundLevel) }
+
+    /// 系统玻璃上用分层颜色，跟着玻璃的明暗变化；其他情况按外观固定深浅。
+    var primary: AnyShapeStyle { SystemGlass.isEnabled ? AnyShapeStyle(.primary) : AnyShapeStyle(foreground) }
+    var muted: AnyShapeStyle {
+        SystemGlass.isEnabled ? AnyShapeStyle(.secondary) : AnyShapeStyle(foreground.opacity(Self.mutedOpacity))
+    }
+    var unavailable: AnyShapeStyle {
+        SystemGlass.isEnabled ? AnyShapeStyle(.tertiary) : AnyShapeStyle(foreground.opacity(Self.mutedOpacity))
+    }
+}
+
+/// 让圆盘里的玻璃一起取样、一起变形。
+private struct RingGlassContainer: ViewModifier {
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        #if compiler(>=6.2)
+        if #available(macOS 26, *), SystemGlass.isEnabled {
+            GlassEffectContainer(spacing: 0) { content }
+        } else {
+            content
+        }
+        #else
+        content
+        #endif
+    }
 }
 
 private struct RingBackdropBlendingKey: EnvironmentKey {
@@ -490,10 +516,24 @@ private struct RingSurface<Surface: InsettableShape>: View {
     @Environment(\.ringBackdropBlending) private var blendingMode
     let shape: Surface
     var tintOpacity: Double = RingPalette.surfaceOpacity
+    var glassTint: Color? = nil
 
+    @ViewBuilder
     var body: some View {
+        #if compiler(>=6.2)
+        if #available(macOS 26, *), SystemGlass.isEnabled {
+            Color.clear.glassEffect(glassTint.map { Glass.regular.tint($0) } ?? .regular, in: shape)
+        } else {
+            blurred
+        }
+        #else
+        blurred
+        #endif
+    }
+
+    private var blurred: some View {
         let palette = RingPalette(isDark: colorScheme == .dark)
-        ZStack {
+        return ZStack {
             VisualEffectBackground(material: .hudWindow, blendingMode: blendingMode)
             palette.surface.opacity(tintOpacity)
         }
@@ -543,12 +583,19 @@ private struct RingSlotLabel: View {
     let appearance: RingAppearance
     let content: RingLabelContentLayout
 
+    /// 系统玻璃上，用不了的格子和空格子不铺玻璃，只留一圈轮廓。
+    private var outlineOnly: Bool {
+        SystemGlass.isEnabled && !slot.enabled && !isLoading && !slot.isOverflow && slot.pendingPackage == nil
+    }
+
     var body: some View {
         let isCommitted = committed == slot.id
         let active = (isHovered && slot.enabled) || isCommitted
         let dimmed = committed != nil && !isCommitted
         let palette = RingPalette(isDark: colorScheme == .dark)
         let foregroundOpacity = (isLoading && !slot.isOverflow) || !slot.enabled || dimmed ? RingPalette.mutedOpacity : 1
+        let foreground = outlineOnly ? palette.unavailable
+            : (foregroundOpacity < 1 ? palette.muted : palette.primary)
         let tint = slot.enabled ? Color.accentColor : palette.foreground
         VStack(spacing: content.spacing) {
             if slot.isOverflow {
@@ -561,13 +608,13 @@ private struct RingSlotLabel: View {
                 glyph("arrow.clockwise", active: false, isCommitted: false)
                 caption(slot.customName ?? String(localized: "正在更新"))
             } else {
-                Circle().fill(palette.foreground.opacity(foregroundOpacity))
+                Circle().fill(foreground)
                     .frame(width: 4, height: 4)
             }
         }
         .frame(width: content.contentSize.width, height: content.contentSize.height)
         .frame(width: metrics.bodySize.width, height: metrics.bodySize.height)
-        .foregroundStyle(palette.foreground.opacity(foregroundOpacity))
+        .foregroundStyle(foreground)
         .background {
             surface(tint: tint, active: active, isCommitted: isCommitted)
         }
@@ -591,8 +638,20 @@ private struct RingSlotLabel: View {
         }
     }
 
+    @ViewBuilder
     private func decorated<Surface: InsettableShape>(_ shape: Surface, tint: Color, active: Bool,
                                                     isCommitted: Bool) -> some View {
+        if outlineOnly {
+            shape.strokeBorder(.tertiary, lineWidth: isHovered ? 2 : 1.5)
+        } else if SystemGlass.isEnabled {
+            RingSurface(shape: shape, glassTint: active ? Color.accentColor.opacity(isCommitted ? 0.55 : 0.3) : nil)
+        } else {
+            legacyDecorated(shape, tint: tint, active: active, isCommitted: isCommitted)
+        }
+    }
+
+    private func legacyDecorated<Surface: InsettableShape>(_ shape: Surface, tint: Color, active: Bool,
+                                                          isCommitted: Bool) -> some View {
         RingSurface(shape: shape)
             .overlay {
                 shape.fill(tint.opacity(active ? (isCommitted ? RingPalette.commitOpacity : RingPalette.hoverOpacity)
