@@ -28,6 +28,7 @@
 "停止" = "Stop";
 "重新生成" = "Regenerate";
 "更多功能" = "More Actions";
+"%@，%@" = "%@, %@";
 
 /* AIClient.swift */
 "还没有设置 AI 接口，请在「设置 → AI」里填写接口地址和模型。" = "The AI API isn’t set up. Enter the API URL and model in Settings → AI.";

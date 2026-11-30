@@ -1811,7 +1811,7 @@ final class PopCoordinator: MouseTriggerDelegate {
         }
     }
 
-    /// 数字键 1-9、0 直接选对应格子；方向键移动高亮；回车执行。
+    /// 数字键 1–9、0 和后面的 -、= 直接选第 1–12 格；方向键移动高亮；回车执行。
     private func handleRingKey(_ event: NSEvent) -> Bool {
         guard let ring = session?.ring else { return false }
         switch event.keyCode {
@@ -1832,8 +1832,7 @@ final class PopCoordinator: MouseTriggerDelegate {
         default:
             break
         }
-        if let characters = event.charactersIgnoringModifiers, characters.count == 1, let digit = Int(characters) {
-            let index = digit == 0 ? 9 : digit - 1
+        if let index = RingKeySlot.index(characters: event.charactersIgnoringModifiers, keyCode: event.keyCode) {
             if let plugin = ring.selectablePlugin(at: index) {
                 ring.commit(index)
                 run(plugin.id)
@@ -1890,8 +1889,8 @@ final class PopCoordinator: MouseTriggerDelegate {
         case 36, 76:
             selectOverflowSlot(ring.overflowSelection)
         default:
-            if let characters = event.charactersIgnoringModifiers, characters.count == 1, let digit = Int(characters) {
-                selectOverflowSlot(digit == 0 ? 9 : digit - 1)
+            if let index = RingKeySlot.index(characters: event.charactersIgnoringModifiers, keyCode: event.keyCode) {
+                selectOverflowSlot(index)
             } else {
                 return false
             }
@@ -1899,6 +1898,21 @@ final class PopCoordinator: MouseTriggerDelegate {
         return true
     }
 
+}
+
+/// 圆盘的按键选格：1–9、0 对应第 1–10 格，0 右边的两个键（美式键盘上是 - 和 =）对应第 11、12 格。
+/// 后两个按键位认，不按字符认，换了键盘布局也是 0 右边那两个键。
+enum RingKeySlot {
+    static func index(characters: String?, keyCode: UInt16) -> Int? {
+        if let characters, characters.count == 1, let digit = Int(characters) {
+            return digit == 0 ? 9 : digit - 1
+        }
+        switch keyCode {
+        case 27: return 10 // kVK_ANSI_Minus
+        case 24: return 11 // kVK_ANSI_Equal
+        default: return nil
+        }
+    }
 }
 
 /// 按住鼠标键唤起圆盘后松开时怎么办。纯逻辑，便于测试。

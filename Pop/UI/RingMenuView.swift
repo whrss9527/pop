@@ -188,6 +188,29 @@ final class RingViewModel: ObservableObject {
         if let index, slots.indices.contains(index), slots[index].enabled {
             hapticFeedback()
         }
+        if let index {
+            announceForVoiceOver(index)
+        }
+    }
+
+    /// 浮窗不会成为焦点窗口，VoiceOver 不会自己读格子；指向变化时直接读出功能名。
+    private func announceForVoiceOver(_ index: Int) {
+        guard NSWorkspace.shared.isVoiceOverEnabled else { return }
+        let text: String
+        if isOverflow(index) {
+            text = String(localized: "更多功能")
+        } else if slots.indices.contains(index) {
+            let slot = slots[index]
+            if let info = slot.info, !slot.enabled, !isLoading {
+                text = String(localized: "\(slot.displayName)，\(Self.unavailableHint(for: info, content: content))")
+            } else {
+                text = slot.displayName
+            }
+        } else {
+            return
+        }
+        NSAccessibility.post(element: NSApp as Any, notification: .announcementRequested,
+                             userInfo: [.announcement: text, .priority: NSAccessibilityPriorityLevel.high.rawValue])
     }
 
     /// 从结果或更多列表返回时复用原来的位置，只重置本次高亮和按下动画。
