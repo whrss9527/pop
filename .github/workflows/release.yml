@@ -237,6 +237,14 @@ jobs:
             echo "- CI 构建的包不带 iCloud 同步（需要付费开发者账号签名，见 README）。"
             echo "- 截图识字第一次使用时，系统会请求「录屏与系统录音」权限；授权后如果截到的只有桌面背景，重新打开 Pop 即可。"
             echo
+            echo "### Install (English)"
+            echo
+            echo "1. Download \`Pop-${VERSION}.dmg\` below, open it and drag \`Pop.app\` into the Applications folder."
+            echo "2. Open Pop. The settings window shows how to turn Pop on in System Settings → Privacy & Security → Accessibility."
+            echo "3. Select some text and **hold** the right mouse button for about 0.25 seconds. A normal right-click still opens the usual menu."
+            echo
+            echo "Pop 0.3.0 or later updates itself: click Update Now in Settings → Updates or in the menu bar icon."
+            echo
             echo "ZIP 附件用于应用内更新，也可以解压后手动安装。"
             echo
             echo "DMG SHA-256：\`$(awk -v file="Pop-${VERSION}.dmg" '$2 == file { print $1 }' dist/SHA256SUMS.txt)\`"

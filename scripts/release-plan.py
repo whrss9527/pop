@@ -18,6 +18,14 @@ def first_heading(text):
     return re.split(r"[（(]", match[1], maxsplit=1)[0].strip()
 
 
+def check_english(changelog, english):
+    """英文更新记录的顶部章节要和中文的对应：都是未发布，或者是同一个版本号。"""
+    chinese, heading = first_heading(changelog), first_heading(english)
+    unreleased = ("未发布", "Unreleased")
+    if (chinese in unreleased) != (heading in unreleased) or (chinese not in unreleased and heading != chinese):
+        raise ValueError(f"CHANGELOG.en.md 顶部是 {heading}，和 CHANGELOG.md 的 {chinese} 对不上")
+
+
 def stable_allowed(releases, now):
     today = now.astimezone(SHANGHAI).date()
     if today.weekday() >= 5:
@@ -64,6 +72,7 @@ def main():
     parser.add_argument("mode", choices=("plan", "allowed"))
     parser.add_argument("--version")
     parser.add_argument("--changelog", default="CHANGELOG.md")
+    parser.add_argument("--english", default="CHANGELOG.en.md")
     parser.add_argument("--project", default="project.yml")
     parser.add_argument("--event", default="push")
     parser.add_argument("--run-number", type=int, default=0)
@@ -72,6 +81,9 @@ def main():
     releases = [r for page in raw for r in page] if raw and isinstance(raw[0], list) else raw
     now = dt.datetime.now(dt.timezone.utc)
     changelog = pathlib.Path(args.changelog).read_text()
+    english = pathlib.Path(args.english)
+    if english.exists():
+        check_english(changelog, english.read_text())
     if args.mode == "allowed":
         if not args.version or first_heading(changelog) != args.version:
             raise ValueError("稳定版必须先把未发布章节改成对应版本号")

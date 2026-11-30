@@ -85,9 +85,8 @@ final class ChangelogTests: XCTestCase {
         - **五**：e
         """)
         XCTAssertEqual(Changelog.summary(many), "新增：一、二、三、四 等 5 项。点这里看更新内容。")
-        // 更新记录只有中文：别的界面语言不列名字，点开看网页上的说明
+        // 别的界面语言不列名字，点开在「更新」页里看
         XCTAssertEqual(Changelog.summary(releases, chinese: false), "点这里看这一版的更新说明。")
-        XCTAssertEqual(Changelog.releasePage("0.31.0").absoluteString, "https://github.com/whrss9527/pop/releases/tag/v0.31.0")
     }
 
     func testTellsWhatIsNewOnlyAfterAnUpdate() throws {
@@ -110,6 +109,23 @@ final class ChangelogTests: XCTestCase {
     }
 
     /// App 里带着的更新记录最上面一版就是现在的版本（发版时两处要一起改）
+    func testEnglishNotesReplaceChineseOnlyWhereTheyExist() {
+        let chinese = Changelog.parse("## 0.75.0（2026-12-03）\n- 三\n## 0.74.0（2026-12-02）\n- 二\n## 0.73.0（2026-11-30）\n- 一")
+        let english = Changelog.parse("# Changelog\n\nintro\n\n## 0.75.0 (2026-12-03)\n- three\n## 0.74.0 (2026-12-02)\n- two")
+        let merged = Changelog.localized(chinese, english: english)
+        XCTAssertEqual(merged.map(\.version), ["0.75.0", "0.74.0", "0.73.0"])
+        XCTAssertEqual(merged.map(\.notes), ["- three", "- two", "- 一"])
+        XCTAssertEqual(Changelog.localized(chinese, english: []), chinese)
+    }
+
+    func testBundledEnglishChangelogStartsAtTheAppVersion() throws {
+        let english = Changelog.load("CHANGELOG.en")
+        XCTAssertEqual(english.first?.version, UpdateChecker.currentVersion)
+        for release in english {
+            XCTAssertFalse(release.notes.isEmpty, release.version)
+        }
+    }
+
     func testBundledChangelogMatchesTheAppVersion() throws {
         let bundled = Changelog.bundled
         XCTAssertGreaterThan(bundled.count, 10)

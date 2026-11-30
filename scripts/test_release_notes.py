@@ -23,6 +23,15 @@ class ReleaseNotesTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             notes.changes(text, '1.2.0')
 
+    def test_english_notes_follow_the_same_sections_and_skip_older_versions(self):
+        with tempfile.TemporaryDirectory() as folder:
+            english = Path(folder) / 'CHANGELOG.en.md'
+            self.assertIsNone(notes.english_changes(english, '1.1.0'))
+            english.write_text('# Changelog\n\nintro\n\n## Unreleased\n- new\n## 1.0.0 (date)\n- old\n')
+            self.assertEqual(notes.english_changes(english, '1.1.0-beta.2'), '- new')
+            self.assertEqual(notes.english_changes(english, '1.0.0'), '- old')
+            self.assertIsNone(notes.english_changes(english, '0.9.0'))
+
     def test_lists_only_changed_plugins_with_independent_versions(self):
         index = {'version': '1.1.0', 'plugins': [
             {'id': 'zip', 'bundle': 'PopZip.bundle'},
@@ -76,3 +85,11 @@ class ReleaseNotesTests(unittest.TestCase):
                     self.assertEqual(result.returncode, 0, result.stderr)
                     self.assertIn('- new', result.stdout)
                     self.assertIn(expected, result.stdout)
+                    self.assertNotIn('### English', result.stdout)
+
+            (checkout / 'CHANGELOG.en.md').write_text('## Unreleased\n- new in English\n## 1.0.0\n- old\n')
+            result = subprocess.run([sys.executable, str(Path(notes.__file__).resolve()),
+                                     '--version', '1.1.0-beta.2', '--previous', 'v1.1.0',
+                                     '--index', str(index)], cwd=checkout, text=True, capture_output=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn('### English\n\n- new in English', result.stdout)

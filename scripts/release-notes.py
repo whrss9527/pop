@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # coding: utf-8
-"""按发布通道摘取累计说明，并列出与上一个稳定版相比改动的插件包。"""
+"""按发布通道摘取累计说明，并列出与上一个稳定版相比改动的插件包；CHANGELOG.en.md 里有这一版时附上英文说明。"""
 import argparse
 import json
 import pathlib
@@ -18,6 +18,17 @@ def changes(text, version):
         if title in wanted:
             return body.strip()
     raise ValueError(f'CHANGELOG.md 缺少 {version} 的说明')
+
+
+def english_changes(path, version):
+    """英文更新记录里这一版的说明；英文从 0.74.0 开始写，更早的版本返回 None。"""
+    path = pathlib.Path(path)
+    if not path.exists():
+        return None
+    try:
+        return changes(path.read_text(), version)
+    except ValueError:
+        return None
 
 
 def plugin_changes(index, changed_paths):
@@ -52,6 +63,10 @@ def main():
     print('\n### 本版改动的插件包\n')
     plugins = plugin_changes(index, paths)
     print('\n'.join(plugins) if plugins else '本版没有插件包源码改动；插件包随 Pop 重新构建，以匹配本版构建标识。')
+    english = english_changes('CHANGELOG.en.md', args.version)
+    if english:
+        print('\n### English\n')
+        print(english)
 
 
 if __name__ == '__main__':

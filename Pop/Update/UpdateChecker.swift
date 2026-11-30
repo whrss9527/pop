@@ -89,18 +89,25 @@ enum UpdateChecker {
         return newest(releases, includePrereleases: includePrereleases)
     }
 
-    /// 新版本标签上的 CHANGELOG.md。走 API 而不是 raw.githubusercontent.com：有些网络连不上后者。
-    static func changelogURL(tag: String) -> URL? {
-        var components = URLComponents(string: "https://api.github.com/repos/\(repository)/contents/CHANGELOG.md")
+    /// 新版本标签上的更新记录。走 API 而不是 raw.githubusercontent.com：有些网络连不上后者。
+    static func changelogURL(tag: String, file: String = "CHANGELOG.md") -> URL? {
+        var components = URLComponents(string: "https://api.github.com/repos/\(repository)/contents/\(file)")
         components?.queryItems = [URLQueryItem(name: "ref", value: tag)]
         return components?.url
     }
 
-    /// 比 current 新、不比 release 新的每一版的更新记录，新的在前。设了 POP_UPDATE_URL 时不联网，返回空。
-    static func changes(since current: String, upTo release: ReleaseInfo) async throws -> [Changelog.Release] {
+    /// 比 current 新、不比 release 新的每一版的更新记录，新的在前。英文界面再取英文的记录，有英文的版本换成英文。
+    /// 设了 POP_UPDATE_URL 时不联网，返回空。
+    static func changes(since current: String, upTo release: ReleaseInfo,
+                        english: Bool = !Localization.isChinese) async throws -> [Changelog.Release] {
         guard overrideURL == nil, let url = changelogURL(tag: release.tag) else { return [] }
         let data = try await fetch(url, accept: "application/vnd.github.raw")
-        return changes(in: String(decoding: data, as: UTF8.self), since: current, upTo: release.version)
+        let chinese = changes(in: String(decoding: data, as: UTF8.self), since: current, upTo: release.version)
+        // 0.74.0 以前的标签上没有英文的记录，取不到就用中文的
+        guard english, let englishURL = changelogURL(tag: release.tag, file: "CHANGELOG.en.md"),
+              let englishData = try? await fetch(englishURL, accept: "application/vnd.github.raw") else { return chinese }
+        let translated = changes(in: String(decoding: englishData, as: UTF8.self), since: current, upTo: release.version)
+        return Changelog.localized(chinese, english: translated)
     }
 
     /// 测试版标签上的「未发布」章节算作这个测试版自己的记录。

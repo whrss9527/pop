@@ -100,6 +100,8 @@ final class UpdateCheckerTests: XCTestCase {
                        "https://api.github.com/repos/whrss9527/pop/contents/CHANGELOG.md?ref=v0.74.0")
         XCTAssertEqual(UpdateChecker.changelogURL(tag: "v0.74.0-beta.700")?.absoluteString,
                        "https://api.github.com/repos/whrss9527/pop/contents/CHANGELOG.md?ref=v0.74.0-beta.700")
+        XCTAssertEqual(UpdateChecker.changelogURL(tag: "v0.74.0", file: "CHANGELOG.en.md")?.absoluteString,
+                       "https://api.github.com/repos/whrss9527/pop/contents/CHANGELOG.en.md?ref=v0.74.0")
     }
 
     func testIntermediateChangesSpanEveryVersionAfterTheRunningOne() {
