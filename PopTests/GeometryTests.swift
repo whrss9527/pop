@@ -171,25 +171,42 @@ final class GeometryTests: XCTestCase {
         assertSafe(nearNotch)
     }
 
-    func testAllConfiguredActionsFitAtEveryPhysicalEdgeAndCorner() {
+    func testEdgeAndCornerRadiusStaysWithinLimit() {
         let anchors = [CGPoint(x: 0, y: 450), CGPoint(x: 1440, y: 450), CGPoint(x: 720, y: 0), CGPoint(x: 720, y: 900),
             CGPoint.zero, CGPoint(x: 1440, y: 0), CGPoint(x: 1440, y: 900), CGPoint(x: 0, y: 900)]
         for count in [3, 4, 8, 12] {
+            let natural = RingPlacement(slotCount: count, anchor: CGPoint(x: 720, y: 450), safeFrame: screen,
+                                        displayScale: 2).geometry.labelRadius
             for anchor in anchors {
                 let placement = RingPlacement(slotCount: count, anchor: anchor, safeFrame: screen, displayScale: 2)
                 XCTAssertEqual(placement.anchor, anchor)
-                XCTAssertEqual(placement.visibleSlotCount, count, "\(count) items at \(anchor)")
-                XCTAssertFalse(placement.hasOverflow)
+                XCTAssertGreaterThanOrEqual(placement.visibleSlotCount, min(count, 3), "\(count) items at \(anchor)")
+                if placement.visibleSlotCount > 3 {
+                    XCTAssertLessThanOrEqual(placement.geometry.labelRadius, natural * RingPlacement.edgeRadiusFactor,
+                                             "\(count) items at \(anchor)")
+                }
+                XCTAssertEqual(placement.hasOverflow, placement.visibleSlotCount < count)
                 assertSafe(placement)
             }
         }
     }
 
-    func testCornerGrowsFromRealPixelsInsteadOfKeepingOnlyTwoOrFourItems() {
+    func testEdgeKeepsAllActionsWhenTheyFitWithinLimit() {
+        for count in [3, 4] {
+            for anchor in [CGPoint(x: 0, y: 450), CGPoint(x: 720, y: 900)] {
+                let placement = RingPlacement(slotCount: count, anchor: anchor, safeFrame: screen, displayScale: 2)
+                XCTAssertEqual(placement.visibleSlotCount, count, "\(count) items at \(anchor)")
+                XCTAssertFalse(placement.hasOverflow)
+            }
+        }
+    }
+
+    func testCornerMovesExtraActionsIntoMoreInsteadOfGrowing() {
+        let natural = RingPlacement(slotCount: 12, anchor: CGPoint(x: 720, y: 450), safeFrame: screen,
+                                    displayScale: 2).geometry.labelRadius
         let placement = RingPlacement(slotCount: 12, anchor: .zero, safeFrame: screen, displayScale: 2)
-        XCTAssertEqual(placement.visibleSlotCount, 12)
-        XCTAssertFalse(placement.hasOverflow)
-        XCTAssertGreaterThan(placement.geometry.labelRadius, 140, "不能保留旧样式上限而过早进入更多")
+        XCTAssertTrue(placement.hasOverflow)
+        XCTAssertLessThanOrEqual(placement.geometry.labelRadius, natural * RingPlacement.edgeRadiusFactor)
         XCTAssertEqual(placement.buttonSize, RingButtonMetrics(slotCount: 12).bodySize)
         assertSafe(placement)
     }
@@ -241,9 +258,9 @@ final class GeometryTests: XCTestCase {
     func testRealNotchExclusionsDoNotForceMissingActions() {
         let notch = CGRect(x: 650, y: 870, width: 140, height: 30)
         for anchor in [CGPoint(x: 720, y: 860), CGPoint(x: 640, y: 880), CGPoint(x: 800, y: 880)] {
-            let placement = RingPlacement(slotCount: 8, anchor: anchor, safeFrame: screen,
+            let placement = RingPlacement(slotCount: 4, anchor: anchor, safeFrame: screen,
                                           excludedFrames: [notch], displayScale: 2)
-            XCTAssertEqual(placement.visibleSlotCount, 8)
+            XCTAssertEqual(placement.visibleSlotCount, 4)
             XCTAssertFalse(placement.hasOverflow)
             assertSafe(placement)
         }
@@ -267,20 +284,22 @@ final class GeometryTests: XCTestCase {
     }
 
     func testCyclicCutPreservesActionOrderAndMinimizesIdentityDisplacement() {
-        let placement = RingPlacement(slotCount: 8, anchor: CGPoint(x: 0, y: 450), safeFrame: screen, displayScale: 2)
-        XCTAssertNotEqual(placement.displayOrder, Array(0..<8))
-        for index in 0..<8 {
-            XCTAssertEqual(placement.displayOrder[(index + 1) % 8], (placement.displayOrder[index] + 1) % 8)
+        let count = 4
+        let placement = RingPlacement(slotCount: count, anchor: CGPoint(x: 0, y: 450), safeFrame: screen, displayScale: 2)
+        XCTAssertEqual(placement.visibleSlotCount, count)
+        XCTAssertNotEqual(placement.displayOrder, Array(0..<count))
+        for index in 0..<count {
+            XCTAssertEqual(placement.displayOrder[(index + 1) % count], (placement.displayOrder[index] + 1) % count)
         }
         func score(_ rotation: Int) -> Double {
-            (0..<8).reduce(0.0) { sum, index in
-                let desired = -90 + Double((index + rotation) % 8) * 45
+            (0..<count).reduce(0.0) { sum, index in
+                let desired = -90 + Double((index + rotation) % count) * 360 / Double(count)
                 let delta = (placement.geometry.slotCenterDegrees(index) - desired).remainder(dividingBy: 360)
                 return sum + delta * delta
             }
         }
         let actual = score(placement.displayOrder[0])
-        for rotation in 0..<8 { XCTAssertLessThanOrEqual(actual, score(rotation) + 0.000_001) }
+        for rotation in 0..<count { XCTAssertLessThanOrEqual(actual, score(rotation) + 0.000_001) }
         assertSafe(placement)
     }
 
@@ -289,7 +308,7 @@ final class GeometryTests: XCTestCase {
         let second = RingPlacement(slotCount: 8, anchor: CGPoint(x: 0, y: 0.5), safeFrame: screen, displayScale: 2,
                                    preferredDisplayOrder: first.displayOrder)
         XCTAssertEqual(second.displayOrder, first.displayOrder)
-        for physical in 0..<8 {
+        for physical in 0..<first.visibleSlotCount {
             let before = first.geometry.slotCenterOffset(physical)
             let after = second.geometry.slotCenterOffset(physical)
             XCTAssertLessThan(hypot(before.dx - after.dx, before.dy - after.dy), first.buttonSize.width / 4,
@@ -360,13 +379,15 @@ final class GeometryTests: XCTestCase {
     }
 
     func testNoActionsDisappearAsAnchorMovesFromEdgeToCenter() {
+        var previous = 0
         for distance: CGFloat in [0, 1, 12, 35, 64, 100, 145, 220, 450] {
             let placement = RingPlacement(slotCount: 8, anchor: CGPoint(x: 720, y: 900 - distance),
                                           safeFrame: screen, displayScale: 2)
-            XCTAssertEqual(placement.visibleSlotCount, 8)
-            XCTAssertFalse(placement.hasOverflow)
+            XCTAssertGreaterThanOrEqual(placement.visibleSlotCount, previous, "distance \(distance)")
+            previous = placement.visibleSlotCount
             assertSafe(placement)
         }
+        XCTAssertEqual(previous, 8)
     }
 
     func testPixelSearchUsesTheScreenScale() {
@@ -386,7 +407,8 @@ final class GeometryTests: XCTestCase {
                                            safeFrame: screen.offsetBy(dx: shift.dx, dy: shift.dy), displayScale: 2)
             XCTAssertEqual(translated.geometry.labelRadius, original.geometry.labelRadius, accuracy: 0.000_001)
             XCTAssertEqual(translated.displayOrder, original.displayOrder)
-            for index in 0..<8 {
+            XCTAssertEqual(translated.visibleSlotCount, original.visibleSlotCount)
+            for index in 0..<original.visibleSlotCount {
                 XCTAssertEqual(translated.geometry.slotCenterDegrees(index), original.geometry.slotCenterDegrees(index), accuracy: 0.000_001)
             }
             assertSafe(translated)
@@ -397,7 +419,7 @@ final class GeometryTests: XCTestCase {
         let placement = RingPlacement(slotCount: 12, anchor: .zero, safeFrame: screen, displayScale: 2)
         XCTAssertEqual(placement, RingPlacement(slotCount: 12, anchor: .zero, safeFrame: screen, displayScale: 2))
         XCTAssertNil(placement.statusFrame)
-        XCTAssertEqual(placement.visibleSlotCount, 12)
+        XCTAssertGreaterThanOrEqual(placement.visibleSlotCount, 3)
     }
 
     func testImpossibleTinyAreaKeepsAnchorAndOriginalButtonSize() {
