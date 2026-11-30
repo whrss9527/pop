@@ -37,6 +37,9 @@ final class ClipboardStoreTests: XCTestCase {
 
         let id = try XCTUnwrap(store.add(text("重新开始")))
         XCTAssertEqual(ClipboardStore(directory: directory).items().map(\.id), [id])
+        // 另存的文件还在就一直提示，删掉以后不再提示
+        XCTAssertEqual(ClipboardStore(directory: directory).damagedCopyName, name)
+        try FileManager.default.removeItem(at: directory.appending(path: name))
         XCTAssertNil(ClipboardStore(directory: directory).damagedCopyName)
     }
 

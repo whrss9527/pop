@@ -76,7 +76,8 @@ final class ClipboardStore: @unchecked Sendable {
     let directory: URL
     let imagesDirectory: URL
     private(set) var openError: String?
-    /// 认不出来的数据库另存成的文件名（如「history-损坏-20261130-203000.sqlite」）；没出过这种事时为 nil
+    /// 认不出来的数据库另存成的文件名（如「history-损坏-20261130-203000.sqlite」），有几份时取最近的；
+    /// 文件还在就一直提示，用户删掉后不再提示
     private(set) var damagedCopyName: String?
 
     private var db: OpaquePointer?
@@ -338,6 +339,10 @@ final class ClipboardStore: @unchecked Sendable {
             openError = message
             return
         }
+        if damagedCopyName == nil {
+            let names = (try? FileManager.default.contentsOfDirectory(atPath: directory.path(percentEncoded: false))) ?? []
+            damagedCopyName = names.filter { $0.hasPrefix(Self.damagedPrefix) && $0.hasSuffix(".sqlite") }.max()
+        }
         execute("PRAGMA synchronous = NORMAL")
         // 删除的内容用零覆盖，不留在数据库文件的空闲页里
         execute("PRAGMA secure_delete = ON")
@@ -362,6 +367,8 @@ final class ClipboardStore: @unchecked Sendable {
             execute("PRAGMA user_version = 2")
         }
     }
+
+    private static let damagedPrefix = "history-损坏-"
 
     private enum ConnectError: Error {
         case damaged
@@ -394,7 +401,7 @@ final class ClipboardStore: @unchecked Sendable {
         formatter.dateFormat = "yyyyMMdd-HHmmss"
         let stamp = formatter.string(from: Date())
         let fileManager = FileManager.default
-        let name = "history-损坏-\(stamp).sqlite"
+        let name = "\(Self.damagedPrefix)\(stamp).sqlite"
         try fileManager.moveItem(at: url, to: directory.appending(path: name))
         for suffix in ["-wal", "-shm"] {
             let side = directory.appending(path: url.lastPathComponent + suffix)
