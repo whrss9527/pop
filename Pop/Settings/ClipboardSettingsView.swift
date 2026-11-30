@@ -45,7 +45,7 @@ struct ClipboardSettingsView: View {
                         .foregroundStyle(.red)
                         .fixedSize(horizontal: false, vertical: true)
                 } else if let name = clipboard.store.damagedCopyName {
-                    Label(String(localized: "剪贴板历史的数据库损坏了，已经另存为「\(name)」，并新建了一份空的历史。"),
+                    Label(String(localized: "剪贴板历史的数据库损坏过，另存为「\(name)」，现在用的是新建的历史。不需要了可以在访达里删掉。"),
                           systemImage: "exclamationmark.triangle")
                         .foregroundStyle(.orange)
                         .fixedSize(horizontal: false, vertical: true)

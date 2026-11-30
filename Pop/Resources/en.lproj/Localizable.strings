@@ -369,7 +369,7 @@
 "无法创建文件夹：%@" = "Couldn’t create the folder: %@";
 "无法打开数据库" = "Couldn’t open the database";
 "剪贴板历史打不开：%@" = "Clipboard history can’t be opened: %@";
-"剪贴板历史的数据库损坏了，已经另存为「%@」，并新建了一份空的历史。" = "The clipboard history database was damaged. It was saved as “%@”, and a new, empty history was started.";
+"剪贴板历史的数据库损坏过，另存为「%@」，现在用的是新建的历史。不需要了可以在访达里删掉。" = "The clipboard history database was damaged and was saved as “%@”; a new history is in use. You can delete the copy in the Finder if you don’t need it.";
 "剪贴板历史的数据库损坏了，另存时出错：%@" = "The clipboard history database is damaged and couldn’t be set aside: %@";
 
 /* CloudSync.swift */
