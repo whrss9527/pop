@@ -40,6 +40,16 @@ struct ClipboardSettingsView: View {
                     Text("\(clipboard.itemCount) 条，共 \(ByteCountFormatter.string(fromByteCount: Int64(clipboard.totalBytes), countStyle: .file))")
                         .foregroundStyle(.secondary)
                 }
+                if let error = clipboard.store.openError {
+                    Label(String(localized: "剪贴板历史打不开：\(error)"), systemImage: "exclamationmark.triangle")
+                        .foregroundStyle(.red)
+                        .fixedSize(horizontal: false, vertical: true)
+                } else if let name = clipboard.store.damagedCopyName {
+                    Label(String(localized: "剪贴板历史的数据库损坏了，已经另存为「\(name)」，并新建了一份空的历史。"),
+                          systemImage: "exclamationmark.triangle")
+                        .foregroundStyle(.orange)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
                 HStack {
                     Button("立即清理过期记录") {
                         clipboard.cleanup()

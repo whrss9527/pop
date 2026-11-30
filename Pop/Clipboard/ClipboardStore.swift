@@ -76,6 +76,8 @@ final class ClipboardStore: @unchecked Sendable {
     let directory: URL
     let imagesDirectory: URL
     private(set) var openError: String?
+    /// 认不出来的数据库另存成的文件名（如「history-损坏-20261130-203000.sqlite」）；没出过这种事时为 nil
+    private(set) var damagedCopyName: String?
 
     private var db: OpaquePointer?
     private let queue: DispatchQueue
@@ -245,7 +247,9 @@ final class ClipboardStore: @unchecked Sendable {
 
     func delete(id: Int64) {
         queue.sync {
-            _ = removeRows(selecting: "SELECT id, image_name FROM items WHERE id = ?", [.int(id)])
+            guard removeRows(selecting: "SELECT id, image_name FROM items WHERE id = ?", [.int(id)]) > 0 else { return }
+            // 删掉的内容还留在 WAL 里，马上写回数据库并清空 WAL
+            execute("PRAGMA wal_checkpoint(TRUNCATE)")
         }
     }
 
@@ -268,6 +272,9 @@ final class ClipboardStore: @unchecked Sendable {
                     SELECT id FROM items WHERE pinned = 0 ORDER BY used_at DESC LIMIT ?
                 ))
                 """, [.double(cutoff), .int(Int64(max(maxItems, 0)))])
+            if removed > 0 {
+                execute("PRAGMA wal_checkpoint(TRUNCATE)")
+            }
             removeOrphanImages()
             return removed
         }
@@ -309,17 +316,31 @@ final class ClipboardStore: @unchecked Sendable {
             openError = String(localized: "无法创建文件夹：\(error.localizedDescription)")
             return
         }
-        let path = directory.appending(path: "history.sqlite").path(percentEncoded: false)
-        var opened: OpaquePointer?
-        let flags = SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_FULLMUTEX
-        guard sqlite3_open_v2(path, &opened, flags, nil) == SQLITE_OK, let handle = opened else {
-            openError = opened.map { String(cString: sqlite3_errmsg($0)) } ?? String(localized: "无法打开数据库")
-            sqlite3_close_v2(opened)
+        let url = directory.appending(path: "history.sqlite")
+        switch connect(url) {
+        case .success(let handle):
+            db = handle
+        case .failure(.damaged):
+            // 认不出来的数据库另存一份再新建；不然历史一直用不了，也没有人知道
+            do {
+                damagedCopyName = try moveDamagedFilesAside(database: url)
+                try FileManager.default.createDirectory(at: imagesDirectory, withIntermediateDirectories: true)
+            } catch {
+                openError = String(localized: "剪贴板历史的数据库损坏了，另存时出错：\(error.localizedDescription)")
+                return
+            }
+            guard case .success(let handle) = connect(url) else {
+                openError = String(localized: "无法打开数据库")
+                return
+            }
+            db = handle
+        case .failure(.failed(let message)):
+            openError = message
             return
         }
-        db = handle
-        execute("PRAGMA journal_mode = WAL")
         execute("PRAGMA synchronous = NORMAL")
+        // 删除的内容用零覆盖，不留在数据库文件的空闲页里
+        execute("PRAGMA secure_delete = ON")
         execute("""
             CREATE TABLE IF NOT EXISTS items (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -340,6 +361,51 @@ final class ClipboardStore: @unchecked Sendable {
             execute("ALTER TABLE items ADD COLUMN recognized_text TEXT")
             execute("PRAGMA user_version = 2")
         }
+    }
+
+    private enum ConnectError: Error {
+        case damaged
+        case failed(String)
+    }
+
+    /// 打开数据库并切到 WAL。打开时不读文件内容，第一条语句才知道它是不是数据库、有没有损坏。
+    private func connect(_ url: URL) -> Result<OpaquePointer, ConnectError> {
+        var opened: OpaquePointer?
+        let flags = SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_FULLMUTEX
+        guard sqlite3_open_v2(url.path(percentEncoded: false), &opened, flags, nil) == SQLITE_OK, let handle = opened else {
+            let message = opened.map { String(cString: sqlite3_errmsg($0)) } ?? String(localized: "无法打开数据库")
+            sqlite3_close_v2(opened)
+            return .failure(.failed(message))
+        }
+        let status = sqlite3_exec(handle, "PRAGMA journal_mode = WAL; SELECT count(*) FROM sqlite_master", nil, nil, nil)
+        guard status == SQLITE_OK else {
+            let primary = status & 0xff
+            let message = String(cString: sqlite3_errmsg(handle))
+            sqlite3_close_v2(handle)
+            return .failure(primary == SQLITE_NOTADB || primary == SQLITE_CORRUPT ? .damaged : .failed(message))
+        }
+        return .success(handle)
+    }
+
+    /// 把认不出来的数据库连同 -wal、-shm 和图片文件夹改名另存，返回另存的数据库文件名。
+    private func moveDamagedFilesAside(database url: URL) throws -> String {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "yyyyMMdd-HHmmss"
+        let stamp = formatter.string(from: Date())
+        let fileManager = FileManager.default
+        let name = "history-损坏-\(stamp).sqlite"
+        try fileManager.moveItem(at: url, to: directory.appending(path: name))
+        for suffix in ["-wal", "-shm"] {
+            let side = directory.appending(path: url.lastPathComponent + suffix)
+            if fileManager.fileExists(atPath: side.path(percentEncoded: false)) {
+                try fileManager.moveItem(at: side, to: directory.appending(path: name + suffix))
+            }
+        }
+        if fileManager.fileExists(atPath: imagesDirectory.path(percentEncoded: false)) {
+            try fileManager.moveItem(at: imagesDirectory, to: directory.appending(path: "Images-损坏-\(stamp)", directoryHint: .isDirectory))
+        }
+        return name
     }
 
     private func userVersion() -> Int {
