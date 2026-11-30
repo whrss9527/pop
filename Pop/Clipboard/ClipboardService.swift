@@ -57,6 +57,12 @@ final class ClipboardMonitor {
     private var timer: Timer?
     private var isStarted = false
     private var lastChangeCount: Int
+    /// 屏幕锁定、关掉或者切到别的用户时没有人在复制，放慢检查；收不到恢复的通知时也还在检查
+    private enum IdleReason { case screensAsleep, sessionInactive, screenLocked }
+    private var idleReasons = Set<IdleReason>()
+    private var idleObservers: [(center: NotificationCenter, token: NSObjectProtocol)] = []
+    private static let activeInterval: TimeInterval = 0.5
+    private static let idleInterval: TimeInterval = 5
     /// 正在后台读剪贴板：读完（去掉跟踪参数的链接写回去以后）再接着看
     private(set) var isReading = false
     /// 在这里读剪贴板的内容：别的 App 复制的大图、表格是要读的时候才现做的，要等那个 App 给；
@@ -101,14 +107,56 @@ final class ClipboardMonitor {
         // 不记录开启之前就在剪贴板里的内容
         lastChangeCount = pasteboard.changeCount
         guard pollsAutomatically else { return }
-        let timer = Timer(timeInterval: 0.5, repeats: true) { [weak self] _ in
+        observeIdleState()
+        schedulePolling()
+    }
+
+    private func schedulePolling() {
+        timer?.invalidate()
+        let interval = idleReasons.isEmpty ? Self.activeInterval : Self.idleInterval
+        let timer = Timer(timeInterval: interval, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated {
                 self?.poll()
             }
         }
-        timer.tolerance = 0.2
+        timer.tolerance = interval * 0.6
         RunLoop.main.add(timer, forMode: .common)
         self.timer = timer
+    }
+
+    private func observeIdleState() {
+        guard idleObservers.isEmpty else { return }
+        let workspace = NSWorkspace.shared.notificationCenter
+        let distributed = DistributedNotificationCenter.default()
+        observeIdle(workspace, NSWorkspace.screensDidSleepNotification, reason: .screensAsleep, idle: true)
+        observeIdle(workspace, NSWorkspace.screensDidWakeNotification, reason: .screensAsleep, idle: false)
+        observeIdle(workspace, NSWorkspace.sessionDidResignActiveNotification, reason: .sessionInactive, idle: true)
+        observeIdle(workspace, NSWorkspace.sessionDidBecomeActiveNotification, reason: .sessionInactive, idle: false)
+        observeIdle(distributed, Notification.Name("com.apple.screenIsLocked"), reason: .screenLocked, idle: true)
+        observeIdle(distributed, Notification.Name("com.apple.screenIsUnlocked"), reason: .screenLocked, idle: false)
+    }
+
+    private func observeIdle(_ center: NotificationCenter, _ name: Notification.Name, reason: IdleReason, idle: Bool) {
+        let token = center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.setIdle(reason, idle)
+            }
+        }
+        idleObservers.append((center, token))
+    }
+
+    private func setIdle(_ reason: IdleReason, _ idle: Bool) {
+        let wasIdle = !idleReasons.isEmpty
+        if idle {
+            idleReasons.insert(reason)
+        } else {
+            idleReasons.remove(reason)
+        }
+        guard wasIdle != !idleReasons.isEmpty, isStarted, timer != nil else { return }
+        schedulePolling()
+        if idleReasons.isEmpty {
+            poll()
+        }
     }
 
     private func stop() {
