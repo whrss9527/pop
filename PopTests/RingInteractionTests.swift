@@ -192,6 +192,17 @@ final class RingInteractionTests: XCTestCase {
         }
     }
 
+    func testKeysSelectAllTwelveSlots() {
+        XCTAssertEqual((1...9).map { RingKeySlot.index(characters: "\($0)", keyCode: 0) }, Array(0...8))
+        XCTAssertEqual(RingKeySlot.index(characters: "0", keyCode: 29), 9)
+        // 0 右边的两个键按键位认：法语键盘上它们打出的是 ) 和 =
+        XCTAssertEqual(RingKeySlot.index(characters: "-", keyCode: 27), 10)
+        XCTAssertEqual(RingKeySlot.index(characters: ")", keyCode: 27), 10)
+        XCTAssertEqual(RingKeySlot.index(characters: "=", keyCode: 24), 11)
+        XCTAssertNil(RingKeySlot.index(characters: "a", keyCode: 0))
+        XCTAssertNil(RingKeySlot.index(characters: nil, keyCode: 36))
+    }
+
     @MainActor
     func testAdaptiveRenderedPositionsMatchHoverAndDragContinuation() {
         for anchor in [CGPoint(x: 0, y: 450), CGPoint(x: 24, y: 450), CGPoint(x: 48, y: 450),
