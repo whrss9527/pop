@@ -106,6 +106,8 @@ final class OverlayPanel: NSPanel {
     /// 返回 true 表示已处理
     var keyHandler: ((NSEvent) -> Bool)?
     var cancelHandler: (() -> Void)?
+    /// 正在播放退场动画。退场窗口可能还是键盘焦点，这时一按键就立刻收起，把焦点还回去。
+    var isLeaving = false
 
     init() {
         super.init(contentRect: NSRect(x: 0, y: 0, width: 10, height: 10),
@@ -132,12 +134,18 @@ final class OverlayPanel: NSPanel {
     override var canBecomeMain: Bool { false }
 
     override func keyDown(with event: NSEvent) {
+        if isLeaving {
+            orderOut(nil)
+            return
+        }
         if keyHandler?(event) == true { return }
         super.keyDown(with: event)
     }
 
     override func cancelOperation(_ sender: Any?) {
-        if let cancelHandler {
+        if isLeaving {
+            orderOut(nil)
+        } else if let cancelHandler {
             cancelHandler()
         } else {
             super.cancelOperation(sender)
@@ -242,7 +250,9 @@ final class OverlayController {
     /// 圆盘的逻辑圆心始终是原唤起点，与窗口中心无关。
     private(set) var ringCenter: CGPoint?
 
-    private let panel = OverlayPanel()
+    private var panel = OverlayPanel()
+    /// 播完退场动画收回来的窗口，下次换主窗口时先用它们，少建窗口
+    private var sparePanels: [OverlayPanel] = []
     /// 当前内容的进场、退场状态
     private var presentation = OverlayPresentation()
     /// 正在播放退场动画的窗口：旧内容挪到这里淡出，主窗口马上可以显示下一个内容
@@ -260,25 +270,20 @@ final class OverlayController {
     private var toastTimer: Timer?
     private var cancelsOnScreenChange = false
     private var ringPlacementCache = RingPlacementCache()
+    private let backdropTone = BackdropTone()
+
+    private static let maxSparePanels = 2
 
     /// 给圆盘阴影和弹开时的回弹留的边距
     static let ringPadding: CGFloat = 22
 
     init() {
-        panel.keyHandler = { [weak self] event in
-            MainActor.assumeIsolated {
-                self?.handleKey(event) ?? false
-            }
-        }
-        panel.cancelHandler = { [weak self] in
-            MainActor.assumeIsolated {
-                self?.dismissByUser()
-            }
-        }
+        attachHandlers(to: panel)
         resignObserver = NotificationCenter.default.addObserver(forName: NSWindow.didResignKeyNotification,
-                                                                object: panel, queue: .main) { [weak self] _ in
+                                                                object: nil, queue: .main) { [weak self] note in
+            let window = note.object as? NSWindow
             MainActor.assumeIsolated {
-                guard let self, self.mode == .ring || self.mode == .card else { return }
+                guard let self, window === self.panel, self.mode == .ring || self.mode == .card else { return }
                 self.dismissByUser()
             }
         }
@@ -287,6 +292,7 @@ final class OverlayController {
             MainActor.assumeIsolated {
                 guard let self else { return }
                 self.ringPlacementCache.clear()
+                self.backdropTone.clearCache()
                 if self.cancelsOnScreenChange {
                     // 手势中途换屏、改缩放或改变 Dock 安全区时，取消而不是重排到别的功能。
                     self.dismissByUser()
@@ -413,6 +419,7 @@ final class OverlayController {
         hosting.sizingOptions = []
         panel.contentView = hosting
         diagnostics.record(.hostingInstalled, window: 0, frame: panel.frame, ghosts: leavingPanels.count)
+        matchBackdrop(behind: frame, for: presentation)
         // 先按「进场前」的样子画出第一帧，下一轮再切到显示状态，视图才有动画可做
         DispatchQueue.main.async { [weak self] in
             MainActor.assumeIsolated {
@@ -439,19 +446,49 @@ final class OverlayController {
         }
     }
 
-    /// 把正在显示的内容挪到一个只用来播放退场动画的窗口里：主窗口马上空出来，
-    /// 新内容的进场和旧内容的退场可以同时进行。退场窗口不接收鼠标，也不会成为键盘焦点。
+    /// 后面偏深就用深色外观，偏浅就用浅色外观。系统玻璃自己判断明暗时常常来不及切换。
+    /// 截不到时沿用上一次的外观，演示模式保持系统外观。
+    private func matchBackdrop(behind frame: CGRect, for presentation: OverlayPresentation) {
+        guard !OverlayDemo.isEnabled else { return }
+        Task { [weak self] in
+            guard let dark = await self?.backdropTone.isDark(behind: frame),
+                  let self, self.presentation === presentation, self.mode != .hidden else { return }
+            self.panel.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+        }
+    }
+
+    private func attachHandlers(to panel: OverlayPanel) {
+        panel.isLeaving = false
+        panel.keyHandler = { [weak self] event in
+            MainActor.assumeIsolated {
+                self?.handleKey(event) ?? false
+            }
+        }
+        panel.cancelHandler = { [weak self] in
+            MainActor.assumeIsolated {
+                self?.dismissByUser()
+            }
+        }
+    }
+
+    /// 正在显示的内容留在原来的窗口里播放退场动画，换一个窗口当主窗口：新内容的进场和旧内容的退场可以同时进行。
+    /// 不能把内容挪到另一个窗口里退场：玻璃换了窗口要重新取样，会闪一下，窗口的深浅外观也跟着丢了。
     private func retireContent(animated: Bool) {
-        guard mode != .hidden, let view = panel.contentView else { return }
-        let frame = panel.frame
+        guard mode != .hidden, panel.contentView != nil else { return }
         let leaving = presentation
-        panel.contentView = nil
-        guard animated, OverlayRenderProbe.current != .noGhost else { return }
-        let ghost = OverlayPanel()
+        guard animated, OverlayRenderProbe.current != .noGhost else {
+            panel.contentView = nil
+            return
+        }
+        let ghost = panel
+        ghost.isLeaving = true
+        ghost.keyHandler = nil
+        ghost.cancelHandler = nil
         ghost.ignoresMouseEvents = true
-        ghost.setFrame(frame, display: false)
-        ghost.contentView = view
-        ghost.orderFrontRegardless()
+        let next = sparePanels.popLast() ?? OverlayPanel()
+        next.appearance = ghost.appearance
+        attachHandlers(to: next)
+        panel = next
         leavingCounter += 1
         let token = leavingCounter
         leavingPanels[token] = ghost
@@ -469,6 +506,9 @@ final class OverlayController {
         ghost.orderOut(nil)
         ghost.contentView = nil
         diagnostics.record(.ghostFinished, window: token, frame: ghost.frame, ghosts: leavingPanels.count)
+        if sparePanels.count < Self.maxSparePanels {
+            sparePanels.append(ghost)
+        }
     }
 
     /// 显示器的分辨率、排列变了（在卡片里换了分辨率、拔掉了显示器）：卡片挪回屏幕里，之后长大缩小也从挪过的位置算
