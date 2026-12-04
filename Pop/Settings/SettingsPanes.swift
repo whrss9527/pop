@@ -12,6 +12,7 @@ struct GeneralSettingsView: View {
     @State private var learnsUsage = PluginUsage.shared.isLearning
     @State private var launchError: String? = nil
     @State private var interfaceLanguage = InterfaceLanguage.stored()
+    @State private var interfaceAppearance = InterfaceAppearance.stored()
 
     var body: some View {
         Form {
@@ -135,6 +136,15 @@ struct GeneralSettingsView: View {
             }
 
             Section("其他") {
+                Picker("外观", selection: $interfaceAppearance) {
+                    ForEach(InterfaceAppearance.allCases) { appearance in
+                        Text(appearance.title).tag(appearance)
+                    }
+                }
+                .onChange(of: interfaceAppearance) { _, newValue in
+                    InterfaceAppearance.store(newValue)
+                    newValue.apply()
+                }
                 Picker("界面语言", selection: $interfaceLanguage) {
                     ForEach(InterfaceLanguage.allCases) { language in
                         Text(language.title).tag(language)

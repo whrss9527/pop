@@ -13,6 +13,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil else { return }
         // CI 的截图、启动测试里看主线程有没有卡住（从启动这一刻开始看）
         HangWatchdog.startIfRequested()
+        InterfaceAppearance.stored().apply()
         launchTask = Task { @MainActor [weak self] in
             let plugins = StartupTrace.begin("plugins.loadInstalled")
             await PluginBundles.shared.loadInstalled()

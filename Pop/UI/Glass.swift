@@ -30,6 +30,30 @@ enum SystemGlass {
     }
 }
 
+/// 系统玻璃的轮廓。浅色背景上玻璃本身几乎看不出边，靠外侧暗线和投影；深色背景上靠内侧高光。
+/// 两层一直都在，背景是什么颜色都能看出这是一块玻璃。
+struct GlassRim<S: InsettableShape>: ViewModifier {
+    @Environment(\.colorScheme) private var colorScheme
+    var shape: S
+    var shadowRadius: CGFloat
+
+    func body(content: Content) -> some View {
+        let dark = colorScheme == .dark
+        content
+            .overlay {
+                shape.strokeBorder(LinearGradient(colors: [.white.opacity(dark ? 0.32 : 0.9), .white.opacity(dark ? 0.08 : 0.3)],
+                                                  startPoint: .topLeading, endPoint: .bottomTrailing),
+                                   lineWidth: 1)
+                    .allowsHitTesting(false)
+            }
+            .overlay {
+                shape.inset(by: -0.5).stroke(Color.black.opacity(dark ? 0.45 : 0.16), lineWidth: 0.5)
+                    .allowsHitTesting(false)
+            }
+            .shadow(color: .black.opacity(dark ? 0.32 : 0.16), radius: shadowRadius, y: shadowRadius / 3)
+    }
+}
+
 /// 浮窗的玻璃质感。
 /// macOS 26 上用系统的 Liquid Glass（需要用 Xcode 26 编译）；更早的系统用窗口后面的模糊，
 /// 再加顶部一层高光和一圈亮边，看起来像一块玻璃。
@@ -42,6 +66,7 @@ struct GlassSurface<S: InsettableShape>: ViewModifier {
         #if compiler(>=6.2)
         if #available(macOS 26, *), SystemGlass.isEnabled {
             content.glassEffect(tint.map { Glass.regular.tint($0) } ?? .regular, in: shape)
+                .modifier(GlassRim(shape: shape, shadowRadius: 12))
         } else {
             blurred(content)
         }
