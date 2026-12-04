@@ -2,7 +2,7 @@
 
 English notes start with 0.74.0. Earlier versions are only in [CHANGELOG.md](CHANGELOG.md) (Chinese).
 
-## Unreleased
+## 0.74.0 (2026-12-04)
 
 - **English release notes**: With the English interface, Settings → Updates, the notice after an update and the GitHub release page show English notes.
 - **Frequent actions first**: All Actions puts the actions you use most and most recently on this kind of content at the top. When you often pick an action from All Actions that isn't on the ring, Settings → Ring suggests putting it there. You can turn this off or clear the history in Settings → General; it stays on this Mac.
