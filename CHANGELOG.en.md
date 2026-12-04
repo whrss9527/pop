@@ -11,3 +11,6 @@ English notes start with 0.74.0. Earlier versions are only in [CHANGELOG.md](CHA
 - Reading the selection in apps without a Copy menu no longer waits for the main thread to mute the alert sound; it skips muting while the main thread is busy.
 - **Idle power**: Once Accessibility access is granted, Pop no longer checks it every second; it checks again when the system's list changes, when Pop becomes active and after the Mac wakes. While the screen is locked, off or another user is active, the clipboard is checked every 5 seconds.
 - **Clipboard history**: Deleted items no longer stay in the database file. If the database is damaged and can't be opened, Pop sets it aside and starts a new history, and Settings → Clipboard shows the name of the saved copy. Text containing zero characters, and text recognized in images, is saved in full instead of being cut off at the first zero.
+- **Appearance setting**: Settings → General lets you choose Light, Dark or Follow System. The ring, cards, notices and every action's window follow it.
+- **Ring closing**: The ring no longer flashes when it closes as you release the mouse button.
+- **Glass outline**: On macOS 26, glass gets an inner highlight, a thin outer line and a soft shadow, so its edges show on white backgrounds too.
