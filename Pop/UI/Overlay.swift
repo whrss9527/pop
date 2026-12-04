@@ -270,7 +270,6 @@ final class OverlayController {
     private var toastTimer: Timer?
     private var cancelsOnScreenChange = false
     private var ringPlacementCache = RingPlacementCache()
-    private let backdropTone = BackdropTone()
 
     private static let maxSparePanels = 2
 
@@ -292,7 +291,6 @@ final class OverlayController {
             MainActor.assumeIsolated {
                 guard let self else { return }
                 self.ringPlacementCache.clear()
-                self.backdropTone.clearCache()
                 if self.cancelsOnScreenChange {
                     // 手势中途换屏、改缩放或改变 Dock 安全区时，取消而不是重排到别的功能。
                     self.dismissByUser()
@@ -419,7 +417,6 @@ final class OverlayController {
         hosting.sizingOptions = []
         panel.contentView = hosting
         diagnostics.record(.hostingInstalled, window: 0, frame: panel.frame, ghosts: leavingPanels.count)
-        matchBackdrop(behind: frame, for: presentation)
         // 先按「进场前」的样子画出第一帧，下一轮再切到显示状态，视图才有动画可做
         DispatchQueue.main.async { [weak self] in
             MainActor.assumeIsolated {
@@ -446,17 +443,6 @@ final class OverlayController {
         }
     }
 
-    /// 后面偏深就用深色外观，偏浅就用浅色外观。系统玻璃自己判断明暗时常常来不及切换。
-    /// 截不到时沿用上一次的外观，演示模式保持系统外观。
-    private func matchBackdrop(behind frame: CGRect, for presentation: OverlayPresentation) {
-        guard !OverlayDemo.isEnabled else { return }
-        Task { [weak self] in
-            guard let dark = await self?.backdropTone.isDark(behind: frame),
-                  let self, self.presentation === presentation, self.mode != .hidden else { return }
-            self.panel.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
-        }
-    }
-
     private func attachHandlers(to panel: OverlayPanel) {
         panel.isLeaving = false
         panel.keyHandler = { [weak self] event in
@@ -472,7 +458,7 @@ final class OverlayController {
     }
 
     /// 正在显示的内容留在原来的窗口里播放退场动画，换一个窗口当主窗口：新内容的进场和旧内容的退场可以同时进行。
-    /// 不能把内容挪到另一个窗口里退场：玻璃换了窗口要重新取样，会闪一下，窗口的深浅外观也跟着丢了。
+    /// 不能把内容挪到另一个窗口里退场：玻璃换了窗口要重新取样，会闪一下。
     private func retireContent(animated: Bool) {
         guard mode != .hidden, panel.contentView != nil else { return }
         let leaving = presentation
@@ -486,7 +472,6 @@ final class OverlayController {
         ghost.cancelHandler = nil
         ghost.ignoresMouseEvents = true
         let next = sparePanels.popLast() ?? OverlayPanel()
-        next.appearance = ghost.appearance
         attachHandlers(to: next)
         panel = next
         leavingCounter += 1

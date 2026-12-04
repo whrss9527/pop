@@ -545,6 +545,7 @@ private struct RingSurfaceModifier<Surface: InsettableShape>: ViewModifier {
         #if compiler(>=6.2)
         if #available(macOS 26, *), SystemGlass.isEnabled {
             content.glassEffect(glassTint.map { Glass.regular.tint($0) } ?? .regular, in: shape)
+                .modifier(GlassRim(shape: shape, shadowRadius: 4))
         } else {
             content.background { RingSurface(shape: shape) }
         }
