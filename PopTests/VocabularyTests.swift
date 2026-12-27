@@ -95,8 +95,8 @@ final class VocabularyTests: XCTestCase {
 
     func testDictionaryBrief() {
         XCTAssertEqual(DictionaryPlugin.brief("serendipity | ˌserənˈdipədē |\nnoun the occurrence of events by chance", word: "serendipity"),
-                       "ˌserənˈdipədē | noun the occurrence of events by chance")
-        XCTAssertEqual(DictionaryPlugin.brief(String(repeating: "长", count: 200), word: "x").count, 121)
+                       "noun the occurrence of events by chance")
+        XCTAssertEqual(DictionaryPlugin.brief(String(repeating: "长", count: 200), word: "x").count, 120)
     }
 
     func testPluginOpensTheList() async {

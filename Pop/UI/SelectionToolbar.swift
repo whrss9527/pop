@@ -7,6 +7,7 @@ import SwiftUI
 final class SelectionToolbarController {
     var onRun: (String) -> Void = { _ in }
     var onMore: () -> Void = {}
+    var onTimeout: () -> Void = {}
 
     private var panel: SelectionToolbarPanel?
     private var hideTimer: Timer?
@@ -47,6 +48,7 @@ final class SelectionToolbarController {
         let timer = Timer(timeInterval: Self.lifetime, repeats: false) { [weak self] _ in
             MainActor.assumeIsolated {
                 self?.hide()
+                self?.onTimeout()
             }
         }
         RunLoop.main.add(timer, forMode: .common)

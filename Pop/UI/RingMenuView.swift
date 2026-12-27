@@ -27,29 +27,33 @@ final class RingViewModel: ObservableObject {
     private(set) var placement: RingPlacement?
     var geometry: RingGeometry { placement?.geometry ?? baseGeometry }
     var overflowID: Int { slots.count }
-    var visibleSlots: [Slot] {
-        guard let placement else { return slots }
-        let candidates = placement.hasOverflow
-            ? Array(slots.prefix(max(placement.visibleSlotCount - 1, 0))) +
-                [Slot(id: overflowID, info: nil, enabled: true, isOverflow: true)]
-            : slots
-        return placement.displayOrder.compactMap { candidates.indices.contains($0) ? candidates[$0] : nil }
+    // 布局冻结后只保存编号。悬停和方向键不用反复复制所有格子，内容更新仍读取最新状态。
+    private(set) var visibleIDs: [Int]
+    func visibleSlot(for id: Int) -> Slot {
+        id == overflowID ? Slot(id: id, info: nil, enabled: true, isOverflow: true) : slots[id]
     }
+    var visibleSlots: [Slot] { visibleIDs.map { visibleSlot(for: $0) } }
     func isOverflow(_ index: Int?) -> Bool { placement?.hasOverflow == true && index == overflowID }
-    func displayIndex(for id: Int) -> Int? { visibleSlots.firstIndex { $0.id == id } }
+    func displayIndex(for id: Int) -> Int? { visibleIDs.firstIndex(of: id) }
 
     func freezePlacement(anchor: CGPoint, safeFrame: CGRect, excludedFrames: [CGRect] = [], displayScale: CGFloat = 1,
                          preferredDisplayOrder: [Int]? = nil, appearance: RingAppearance? = nil) {
         guard placement == nil else { return }
-        placement = RingPlacement(slotCount: slots.count, anchor: anchor, safeFrame: safeFrame,
+        let layout = RingPlacement(slotCount: slots.count, anchor: anchor, safeFrame: safeFrame,
                                   excludedFrames: excludedFrames, displayScale: displayScale, preferredDisplayOrder: preferredDisplayOrder,
                                   appearance: (appearance ?? self.appearance).normalized)
+        placement = layout
+        guard !slots.isEmpty else { return }
+        visibleIDs = layout.displayOrder.map {
+            layout.hasOverflow && $0 == layout.visibleSlotCount - 1 ? overflowID : $0
+        }
     }
 
     #if POP_UI_FIXTURE
     func setLoadingForFixture(_ loading: Bool) {
         if loading {
             content = nil
+            overflowSelection = nil
             centerText = String(localized: "读取中…")
             isLoading = true
             slots = slots.map { slot in
@@ -63,14 +67,80 @@ final class RingViewModel: ObservableObject {
     }
     #endif
 
-    func nextVisibleSlot(by delta: Int) -> Int {
-        let ids = visibleSlots.map(\.id)
-        guard !ids.isEmpty else { return 0 }
-        let start = hovered.flatMap { ids.firstIndex(of: $0) } ?? (delta > 0 ? -1 : 0)
-        return ids[((start + delta) % ids.count + ids.count) % ids.count]
+    /// 「更多」即使在读取中也能打开。方向键、圆心指示和辅助功能共用同一可用状态。
+    func canActivateSlot(_ id: Int) -> Bool {
+        isOverflow(id) || selectablePlugin(at: id) != nil
     }
 
-    @Published var overflowSelection = 0
+    func isSelectedAction(_ id: Int) -> Bool {
+        hovered == id && canActivateSlot(id)
+    }
+
+    func nextVisibleSlot(by delta: Int) -> Int {
+        let ids = visibleIDs
+        guard !ids.isEmpty else { return 0 }
+        let step = delta > 0 ? 1 : -1
+        let start = hovered.flatMap { ids.firstIndex(of: $0) } ?? (step > 0 ? -1 : 0)
+        let first = (start + step + ids.count) % ids.count
+        // 读取中仍能浏览原来的位置。读取后优先停在可执行项或「更多」。
+        guard !isLoading else { return ids[first] }
+        var index = first
+        for _ in ids.indices {
+            let id = ids[index]
+            if canActivateSlot(id) { return id }
+            index = (index + step + ids.count) % ids.count
+        }
+        // 没有可用功能时仍可逐格查看圆心的原因提示。
+        return ids[first]
+    }
+
+    @Published var overflowSelection: Int?
+
+    func moveOverflowSelection(by delta: Int) {
+        guard !isLoading, delta != 0, let selected = overflowSelection else { return }
+        let step = delta > 0 ? 1 : -1
+        var index = selected + step
+        while slots.indices.contains(index) {
+            if slots[index].enabled {
+                overflowSelection = index
+                return
+            }
+            index += step
+        }
+    }
+
+    /// 圆盘和「更多」共用按键分派；只把原始格号交给调用者。
+    func handleMenuKey(code: UInt16, characters: String?, modifiers: NSEvent.ModifierFlags, isRepeat: Bool = false,
+                       heldTrigger: TriggerModifier? = nil,
+                       inOverflow: Bool, onSelect: (Int) -> Void, onBack: () -> Void) -> Bool {
+        // 方向键自带 fn 和数字键盘标记。只有按住修饰键 + 右键唤起时允许保留该修饰键。
+        var shortcut = modifiers.intersection([.command, .control, .option, .shift])
+        if let heldTrigger {
+            shortcut.remove(NSEvent.ModifierFlags(rawValue: UInt(heldTrigger.eventFlag.rawValue)))
+        }
+        guard shortcut.isEmpty, committed == nil else { return false }
+        switch (inOverflow, code) {
+        case (_, 36), (_, 76): // 回车、小键盘 Enter
+            // 长按回车打开「更多」后，不能顺带执行列表第一项。
+            guard !isRepeat else { return true }
+            if let slot = inOverflow ? overflowSelection : hovered { onSelect(slot) }
+        case (true, 123), (true, 51): // 左方向键、退格
+            onBack()
+        case (true, 126):
+            moveOverflowSelection(by: -1)
+        case (true, 125):
+            moveOverflowSelection(by: 1)
+        case (false, 123), (false, 126):
+            setHovered(nextVisibleSlot(by: -1))
+        case (false, 124), (false, 125):
+            setHovered(nextVisibleSlot(by: 1))
+        default:
+            guard let index = RingKeySlot.index(characters: characters, keyCode: code) else { return false }
+            if !isRepeat, slots.indices.contains(index) { onSelect(index) }
+        }
+        return true
+    }
+
     @Published private(set) var slots: [Slot]
     @Published private(set) var hovered: Int? = nil
     /// 高亮所在的角度（度，SwiftUI 坐标系）。跨过 0° 时继续累加，滑到下一格时总是走近的那一边
@@ -100,6 +170,7 @@ final class RingViewModel: ObservableObject {
          }) {
         let count = max(layout.slotCount, 1)
         configuredSlotIDs = layout.slots
+        visibleIDs = Array(layout.slots.indices)
         appearance = layout.appearance.normalized
         self.hapticFeedback = hapticFeedback
         baseGeometry = RingGeometry(slotCount: count, outerRadius: RingGeometry.outerRadius(forSlotCount: count))
@@ -133,6 +204,9 @@ final class RingViewModel: ObservableObject {
         centerText = content.summary
         isLoading = false
         self.content = content
+        if selectablePlugin(at: overflowSelection) == nil {
+            overflowSelection = slots.first(where: \.enabled)?.id
+        }
     }
 
     /// 指着一格时显示这一格的功能名（用不了时下面说明原因），指着空格子时说明是空的；没指着任何一格时显示读到的内容
@@ -170,7 +244,7 @@ final class RingViewModel: ObservableObject {
     /// offset 是指针相对圆心（或按下点）的偏移，y 轴向上；nil 表示不指向任何格子。
     func updateHover(offset: CGVector?) {
         let index = offset.flatMap { placement?.slot(at: $0) ?? (placement == nil ? geometry.slot(at: $0) : nil) }
-        setHovered(index.flatMap { visibleSlots.indices.contains($0) ? visibleSlots[$0].id : nil })
+        setHovered(index.flatMap { visibleIDs.indices.contains($0) ? visibleIDs[$0] : nil })
     }
 
     func setHovered(_ index: Int?) {
@@ -230,6 +304,13 @@ final class RingViewModel: ObservableObject {
         }
     }
 
+    /// 异步插件执行期间浮窗可能仍在；在首次分派前锁定，返回圆盘后由 resetSelection 解锁。
+    func commitPlugin(at index: Int) -> PluginInfo? {
+        guard committed == nil, let info = selectablePlugin(at: index) else { return nil }
+        commit(index)
+        return info
+    }
+
     /// 可以执行的格子（有插件、能处理当前内容、内容已读取完）
     func selectablePlugin(at index: Int?) -> PluginInfo? {
         guard !isLoading, let index, slots.indices.contains(index), slots[index].enabled else { return nil }
@@ -269,8 +350,8 @@ struct RingMenuView: View {
         ZStack(alignment: .topLeading) {
             Color.clear
             ZStack {
-                ForEach(model.visibleSlots) { slot in
-                    slotView(slot, phase: phase)
+                ForEach(model.visibleIDs, id: \.self) { id in
+                    slotView(model.visibleSlot(for: id), phase: phase)
                 }
                 if hubHasRoom {
                     hub(phase: phase)
@@ -309,14 +390,17 @@ struct RingMenuView: View {
         let reach = slotReach(phase)
         let appearance = model.placement?.appearance ?? model.appearance
         let metrics = RingButtonMetrics(slotCount: model.slots.count, appearance: appearance)
+        let hint = slotHint(slot)
         return RingSlotLabel(slot: slot, isHovered: model.hovered == slot.id, committed: model.committed,
                              isLoading: model.isLoading, reduceMotion: reduceMotion,
                               metrics: metrics, appearance: appearance,
                               content: RingLabelContentLayout(metrics: metrics, appearance: appearance, slotCount: model.slots.count))
-            .help(slotHint(slot))
+            .help(hint)
             .accessibilityElement(children: .ignore)
-            .accessibilityLabel(Text(slotHint(slot)))
+            .accessibilityLabel(Text(hint))
             .accessibilityAddTraits(.isButton)
+            .accessibilityAddTraits(model.isSelectedAction(slot.id) ? .isSelected : [])
+            .disabled(!model.canActivateSlot(slot.id))
             .scaleEffect(reduceMotion || phase != .entering ? 1 : 0.72)
             .opacity(phase == .shown ? 1 : 0)
             .offset(x: offset.dx * reach, y: -offset.dy * reach)
@@ -373,7 +457,7 @@ struct RingMenuView: View {
         return ZStack {
             if let hovered = model.hovered {
                 // 圆心边上的小点指着当前的格子，跟着高亮一起转
-                let enabled = model.isOverflow(hovered) || (model.slots.indices.contains(hovered) && model.slots[hovered].enabled)
+                let enabled = model.canActivateSlot(hovered)
                 PolarDot(angle: model.highlightAngle, distance: diameter / 2 - 6, radius: 2.5)
                     .fill(enabled ? Color.accentColor : Color.primary.opacity(0.4))
                     .id(model.highlightID)
@@ -735,6 +819,61 @@ struct RingOverflowView: View {
     let onCancel: () -> Void
     let maxHeight: CGFloat
 
+    @State private var keyLabels: [Int: String] = [:]
+
+    private func row(_ slot: RingViewModel.Slot) -> some View {
+        let selected = model.overflowSelection == slot.id
+        let available = !model.isLoading && slot.enabled
+        let shape = RoundedRectangle(cornerRadius: 8, style: .continuous)
+        return Button { onSelect(slot.id) } label: {
+            HStack(spacing: 9) {
+                Text("\(slot.id + 1)")
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(.secondary)
+                    .frame(width: 18, alignment: .trailing)
+                Image(systemName: slot.displaySymbol)
+                    .font(.system(size: 15, weight: .medium))
+                    .foregroundStyle(selected ? Color.accentColor : Color.primary)
+                    .frame(width: 22)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(slot.displayName)
+                        .fontWeight(selected ? .medium : .regular)
+                        .lineLimit(2)
+                    if let hint = slot.updateHint {
+                        Text(hint).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                    } else if model.isLoading {
+                        Text("读取中…").font(.caption).foregroundStyle(.secondary)
+                    } else if let info = slot.info, !slot.enabled {
+                        Text(RingViewModel.unavailableHint(for: info, content: model.content))
+                            .font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                    }
+                }
+                .multilineTextAlignment(.leading)
+                Spacer(minLength: 0)
+                if available {
+                    if selected {
+                        Image(systemName: "return").foregroundStyle(.secondary).accessibilityHidden(true)
+                    }
+                    if let key = keyLabels[slot.id] {
+                        Text(verbatim: key)
+                            .font(.system(size: 12, weight: .medium, design: .monospaced))
+                            .frame(minWidth: 20, minHeight: 19)
+                            .background(.quaternary, in: RoundedRectangle(cornerRadius: 5))
+                    }
+                }
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 4)
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
+            .background(selected ? Color.accentColor.opacity(0.14) : .clear, in: shape)
+            .overlay { if selected { shape.strokeBorder(Color.accentColor.opacity(0.52), lineWidth: 1) } }
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+        .disabled(!available)
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             HStack {
@@ -750,46 +889,19 @@ struct RingOverflowView: View {
                 ScrollView {
                     VStack(spacing: 2) {
                         ForEach(model.slots) { slot in
-                            Button { onSelect(slot.id) } label: {
-                                HStack(spacing: 10) {
-                                    Text("\(slot.id + 1)")
-                                        .foregroundStyle(.secondary)
-                                        .frame(width: 22)
-                                    Image(systemName: slot.displaySymbol)
-                                        .frame(width: 22)
-                                    VStack(alignment: .leading, spacing: 2) {
-                                        Text(slot.displayName)
-                                        if let hint = slot.updateHint {
-                                            Text(hint).font(.caption).foregroundStyle(.secondary).lineLimit(2)
-                                        } else if model.isLoading {
-                                            Text("读取中…").font(.caption).foregroundStyle(.secondary)
-                                        } else if let info = slot.info, !slot.enabled {
-                                            Text(RingViewModel.unavailableHint(for: info, content: model.content))
-                                                .font(.caption).foregroundStyle(.secondary)
-                                        }
-                                    }
-                                    Spacer(minLength: 0)
-                                }
-                                .padding(.horizontal, 10)
-                                .frame(minHeight: 44)
-                                .contentShape(Rectangle())
-                                .background(model.overflowSelection == slot.id ? Color.accentColor.opacity(0.16) : .clear,
-                                            in: RoundedRectangle(cornerRadius: 8))
-                            }
-                            .buttonStyle(.plain)
-                            .disabled(model.isLoading || !slot.enabled)
-                            .id(slot.id)
+                            row(slot).id(slot.id)
                         }
                     }
                     .padding(6)
                 }
                 .frame(height: min(CGFloat(model.slots.count) * 46 + 12, max(44, maxHeight - 70)))
-                .onChange(of: model.overflowSelection) { _, selected in
-                    proxy.scrollTo(selected, anchor: .center)
+                .onChange(of: model.overflowSelection, initial: true) { _, selected in
+                    if let selected { proxy.scrollTo(selected, anchor: .center) }
                 }
             }
         }
         .frame(width: 292)
+        .onAppear { keyLabels = RingKeySlot.alternateKeyLabels() }
         .glassSurface(RoundedRectangle(cornerRadius: 16))
         .padding(10)
     }

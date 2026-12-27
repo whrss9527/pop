@@ -2,6 +2,22 @@ import AppKit
 import Combine
 import SwiftUI
 
+/// 列表卡片的回车和 ⌘1–9 共用同一套执行规则。方向键和搜索文字由各自的卡片处理。
+enum PickerActivation {
+    static func handle(_ event: NSEvent, onReturn: () -> Void, onShortcut: (Int) -> Void) -> Bool {
+        // 上一个菜单里按下的键可能在新卡片中继续连发。吞掉连发，避免执行、安装或粘贴。
+        if event.keyCode == 36 || event.keyCode == 76 {
+            if !event.isARepeat { onReturn() }
+            return true
+        }
+        guard event.modifierFlags.contains(.command),
+              let characters = event.charactersIgnoringModifiers,
+              let digit = Int(characters), (1...9).contains(digit) else { return false }
+        if !event.isARepeat { onShortcut(digit - 1) }
+        return true
+    }
+}
+
 /// 「全部功能」列表：列出能处理当前内容的所有功能，可以搜索（支持拼音首字母）。
 /// 搜索时也列出没装的插件包，点一下装上，装好就用。
 @MainActor
@@ -122,20 +138,16 @@ final class PluginChooserModel: ObservableObject {
         case 126:
             move(-1)
             return true
-        case 36, 76:
-            activate(selection)
-            return true
         default:
             break
         }
-        if event.modifierFlags.contains(.command),
-           let characters = event.charactersIgnoringModifiers, let digit = Int(characters), (1...9).contains(digit) {
-            if results.indices.contains(digit - 1) {
-                onRun(results[digit - 1])
+        return PickerActivation.handle(event, onReturn: {
+            activate(selection)
+        }, onShortcut: { index in
+            if results.indices.contains(index) {
+                onRun(results[index])
             }
-            return true
-        }
-        return false
+        })
     }
 }
 

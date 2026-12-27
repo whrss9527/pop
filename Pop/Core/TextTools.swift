@@ -61,15 +61,21 @@ struct ScriptProfile: Equatable {
     var hangul = 0
     /// 其他字母文字（拉丁、西里尔等）组成的单词数
     var otherWords = 0
+    /// 仅用于语种判断。get_user_name 与 getUserName 都是一处外文，字数统计仍按原规则计数。
+    private var identifierJoins = 0
 
     init(_ text: String) {
         var inWord = false
+        var followsUnderscore = false
         for scalar in text.unicodeScalars {
+            let joined = followsUnderscore
+            followsUnderscore = false
             switch scalar.value {
             case 0x4E00...0x9FFF, 0x3400...0x4DBF, 0x20000...0x2A6DF, 0xF900...0xFAFF:
                 han += 1
                 inWord = false
-            case 0x3040...0x30FF:
+            case 0x3040...0x30FF where scalar.properties.isAlphabetic, 0xFF66...0xFF9D:
+                // 假名区间也含有「・」这样的标点，不应将中文误判为日文。
                 kana += 1
                 inWord = false
             case 0xAC00...0xD7AF, 0x1100...0x11FF:
@@ -78,8 +84,10 @@ struct ScriptProfile: Equatable {
             default:
                 if scalar.properties.isAlphabetic {
                     if !inWord { otherWords += 1 }
+                    if joined { identifierJoins += 1 }
                     inWord = true
                 } else {
+                    followsUnderscore = scalar == "_" && (inWord || joined)
                     inWord = false
                 }
             }
@@ -89,7 +97,7 @@ struct ScriptProfile: Equatable {
     /// 以中文为主：有汉字、没有假名/谚文，并且汉字数不少于其他文字的单词数
     /// （这样「用 React 写个组件」这种中英混排仍算中文）。
     var isChinese: Bool {
-        han > 0 && kana == 0 && hangul == 0 && han >= otherWords
+        han > 0 && kana == 0 && hangul == 0 && han >= otherWords - identifierJoins
     }
 
     var hasLetters: Bool {

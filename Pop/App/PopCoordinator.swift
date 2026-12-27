@@ -27,7 +27,7 @@ final class PopCoordinator: MouseTriggerDelegate {
     /// 工具条对应的选区；点工具条上的功能时用它
     private var toolbarContext: ToolbarContext?
     /// 上一次弹出工具条的选区：读不到选区位置时，同一段文字不再弹（比如拖的是窗口，选区还是之前那一段）
-    private var lastToolbarSelection: (pid: pid_t, text: String)?
+    private var lastToolbarSelection: SelectionToolbarLogic.RecentSelection?
 
     private struct ToolbarContext {
         let content: ClassifiedContent
@@ -94,6 +94,7 @@ final class PopCoordinator: MouseTriggerDelegate {
         overlay.onRingClick = { [weak self] in
             self?.handleRingClick()
         }
+        toolbar.onTimeout = { [weak self] in self?.toolbarContext = nil }
         toolbar.onRun = { [weak self] pluginID in
             self?.runFromToolbar(pluginID)
         }
@@ -143,7 +144,7 @@ final class PopCoordinator: MouseTriggerDelegate {
         session?.buttonHeld = false
         lastPointer = nil
         // 圆盘还没出来（内容还在读）或者已经换成了结果卡片：等内容读到后再决定（见 route）
-        guard overlay.mode == .ring, let ring = current.ring else { return }
+        guard overlay.mode == .ring, let ring = current.ring, ring.committed == nil else { return }
         let action = RingReleaseAction.decide(hovered: ring.pluginSlot(ring.hovered),
                                               selectable: ring.selectablePlugin(at: ring.hovered)?.id,
                                               isLoading: ring.isLoading,
@@ -156,11 +157,8 @@ final class PopCoordinator: MouseTriggerDelegate {
         switch action {
         case .showOverflow:
             showRingOverflow()
-        case .run(let pluginID):
-            if let slot = ring.hovered {
-                ring.commit(slot)
-            }
-            run(pluginID)
+        case .run:
+            if let slot = ring.hovered { selectRingSlot(slot) }
         case .runWhenLoaded(let slot):
             // 高亮停在这一格上，内容读到后执行
             stopPointerTracking()
@@ -345,7 +343,7 @@ final class PopCoordinator: MouseTriggerDelegate {
             }
             if let bounds {
                 guard SelectionToolbarLogic.selection(bounds, isNear: point) else { return }
-            } else if clickCount < 2, let last = self.lastToolbarSelection, last.pid == pid, last.text == selection.text {
+            } else if clickCount < 2, self.lastToolbarSelection?.matches(pid: pid, text: selection.text) == true {
                 return
             }
             let content = await ContentClassifier.classifyOffMain(.text(selection.text), catalog: self.registry.catalog)
@@ -358,6 +356,7 @@ final class PopCoordinator: MouseTriggerDelegate {
     /// 按了键、点了别处、换了 App：收起工具条
     func hideToolbar() {
         toolbarGeneration += 1
+        toolbarContext = nil
         if toolbar.isVisible {
             toolbar.hide()
         }
@@ -373,7 +372,7 @@ final class PopCoordinator: MouseTriggerDelegate {
         let frame = toolbar.frame ?? CGRect(origin: pointer, size: .zero)
         toolbarContext = ToolbarContext(content: content, pid: pid, appName: appName, bundleID: bundleID,
                                         anchor: CGPoint(x: frame.midX, y: frame.minY + 8))
-        lastToolbarSelection = (pid, text)
+        lastToolbarSelection = .init(pid: pid, text: text)
     }
 
     /// 点了工具条上的功能：用读到的选区执行，结果卡片从工具条那里弹出来
@@ -498,8 +497,7 @@ final class PopCoordinator: MouseTriggerDelegate {
         if let slot = current.loadingIntent.pendingSlot, let ring = current.ring {
             session?.loadingIntent.clearPendingSlot()
             ring.update(content: content)
-            if let plugin = ring.selectablePlugin(at: slot) {
-                ring.commit(slot)
+            if let plugin = ring.commitPlugin(at: slot) {
                 run(plugin.id)
                 return
             }
@@ -632,25 +630,33 @@ final class PopCoordinator: MouseTriggerDelegate {
                                             onMore: moreAction(for: current),
                                             onClose: { [weak self] in self?.endSession() }),
                              anchor: current.anchor)
-        case .translate(let text, let language):
+        case .lookup(let text, let language), .translate(let text, let language):
+            let dictionaryFirst: Bool
+            if case .lookup = outcome { dictionaryFirst = true } else { dictionaryFirst = false }
             let target = translationTarget(text: text, content: current.content, language: language)
             let settings = settingsStore.settings
             let model = TranslationModel(text: text, sourceLanguage: language, targetLanguage: target,
-                                         engine: settings.translation.engine, services: .live(ai: settings.ai))
+                                         engine: settings.translation.engine, services: .live(ai: settings.ai),
+                                         dictionaryFirst: dictionaryFirst,
+                                         allowsDictionary: settings.isInstalled(BuiltinPluginID.dictionary),
+                                         allowsTranslation: !dictionaryFirst || settings.isInstalled(BuiltinPluginID.translate))
             overlay.showCard(TranslationCardView(model: model,
                                                  canReplace: Self.canReplace(current) && current.content?.text == text,
                                                  onAction: { [weak self] action in self?.perform(action) },
                                                  onMore: moreAction(for: current),
                                                  onDownload: { [weak self, weak model] in
                                                      // 卡片上可能换过目标语言
-                                                     self?.downloadLanguagePack(source: language, target: model?.targetCode ?? target)
+                                                     self?.downloadLanguagePack(source: model?.sourceCode, target: model?.targetCode ?? target)
                                                  },
                                                  onOpenSettings: { [weak self] tab in
                                                      self?.endSession()
                                                      self?.openSettings(tab)
                                                  },
                                                  onClose: { [weak self] in self?.endSession() }),
-                             anchor: current.anchor)
+                             anchor: current.anchor, keyHandler: { [weak model] event in
+                                 model?.handleLookupKey(code: event.keyCode, modifiers: event.modifierFlags,
+                                                        isRepeat: event.isARepeat) ?? false
+                             })
         case .replace(let text):
             if current.fromLink {
                 copy(text)
@@ -1803,50 +1809,31 @@ final class PopCoordinator: MouseTriggerDelegate {
         lastPointer = nil
         updatePointer()
         guard let ring = session?.ring else { return }
-        if ring.isOverflow(ring.hovered) {
-            showRingOverflow()
-        } else if let slot = ring.hovered, let plugin = ring.selectablePlugin(at: slot) {
-            ring.commit(slot)
-            run(plugin.id)
-        } else if ring.hovered == nil {
+        if let slot = ring.hovered {
+            selectRingSlot(slot)
+        } else {
             // 点在圆心：关闭
             endSession()
         }
     }
 
-    /// 数字键 1–9、0 和后面的 -、= 直接选第 1–12 格；方向键移动高亮；回车执行。
-    private func handleRingKey(_ event: NSEvent) -> Bool {
-        guard let ring = session?.ring else { return false }
-        switch event.keyCode {
-        case 36, 76: // Return / Enter
-            if ring.isOverflow(ring.hovered) {
-                showRingOverflow()
-            } else if let slot = ring.hovered, let plugin = ring.selectablePlugin(at: slot) {
-                ring.commit(slot)
-                run(plugin.id)
-            }
-            return true
-        case 123, 126: // ← ↑：逆时针
-            ring.setHovered(step(ring, by: -1))
-            return true
-        case 124, 125: // → ↓：顺时针
-            ring.setHovered(step(ring, by: 1))
-            return true
-        default:
-            break
+    private func selectRingSlot(_ slot: Int) {
+        guard let ring = session?.ring, ring.committed == nil else { return }
+        if ring.isOverflow(slot) {
+            showRingOverflow()
+        } else if let plugin = ring.commitPlugin(at: slot) {
+            run(plugin.id)
         }
-        if let index = RingKeySlot.index(characters: event.charactersIgnoringModifiers, keyCode: event.keyCode) {
-            if let plugin = ring.selectablePlugin(at: index) {
-                ring.commit(index)
-                run(plugin.id)
-            }
-            return true
-        }
-        return false
     }
 
-    private func step(_ ring: RingViewModel, by delta: Int) -> Int {
-        ring.nextVisibleSlot(by: delta)
+    private func handleRingKey(_ event: NSEvent, inOverflow: Bool = false) -> Bool {
+        guard let current = session, let ring = current.ring else { return false }
+        let trigger = settingsStore.settings.trigger
+        let held = current.buttonHeld && trigger.mode == .modifierRightClick
+        return ring.handleMenuKey(code: event.keyCode, characters: event.charactersIgnoringModifiers,
+                                  modifiers: event.modifierFlags, isRepeat: event.isARepeat,
+                                  heldTrigger: held ? trigger.modifier : nil, inOverflow: inOverflow,
+                                  onSelect: selectRingSlot, onBack: returnToRing)
     }
 
     /// 「更多」是菜单导航，不执行插件；松键后在原会话里继续点击或用键盘选择。
@@ -1858,54 +1845,33 @@ final class PopCoordinator: MouseTriggerDelegate {
         session?.loadingIntent.navigateMenu()
         ring.setHovered(nil)
         overlay.showCard(RingOverflowView(model: ring,
-                                         onSelect: { [weak self] in self?.selectOverflowSlot($0) },
+                                         onSelect: { [weak self] in self?.selectRingSlot($0) },
                                          onBack: { [weak self] in self?.returnToRing() },
                                          onCancel: { [weak self] in self?.endSession() },
                                          maxHeight: placement.safeFrame.height - 20),
                          anchor: current.anchor, cancelsOnScreenChange: true,
-                         keyHandler: { [weak self] in self?.handleOverflowKey($0) ?? false })
+                         keyHandler: { [weak self] in self?.handleRingKey($0, inOverflow: true) ?? false })
     }
 
     private func returnToRing() {
-        guard let current = session, let ring = current.ring else { return }
+        guard let current = session, let ring = current.ring, ring.committed == nil else { return }
         ring.setHovered(nil)
         overlay.showRing(ring, center: current.anchor)
         // 返回时不把仍停在原「更多」处的鼠标立即当成新选择；移动后再接手。
         lastPointer = NSEvent.mouseLocation
         startPointerTracking()
     }
-
-    private func selectOverflowSlot(_ slot: Int) {
-        guard let ring = session?.ring, let plugin = ring.selectablePlugin(at: slot) else { return }
-        run(plugin.id)
-    }
-
-    private func handleOverflowKey(_ event: NSEvent) -> Bool {
-        guard let ring = session?.ring else { return false }
-        switch event.keyCode {
-        case 123, 51: // ←、退格返回原圆盘；Esc 仍取消整次唤起。
-            returnToRing()
-        case 126:
-            ring.overflowSelection = max(0, ring.overflowSelection - 1)
-        case 125:
-            ring.overflowSelection = min(max(ring.slots.count - 1, 0), ring.overflowSelection + 1)
-        case 36, 76:
-            selectOverflowSlot(ring.overflowSelection)
-        default:
-            if let index = RingKeySlot.index(characters: event.charactersIgnoringModifiers, keyCode: event.keyCode) {
-                selectOverflowSlot(index)
-            } else {
-                return false
-            }
-        }
-        return true
-    }
-
 }
 
 /// 圆盘的按键选格：1–9、0 对应第 1–10 格，0 右边的两个键（美式键盘上是 - 和 =）对应第 11、12 格。
 /// 后两个按键位认，不按字符认，换了键盘布局也是 0 右边那两个键。
 enum RingKeySlot {
+    /// 与编号不同的按键只在「更多」打开时解析一次，跟随当前键盘布局。
+    static func alternateKeyLabels(character: (Int) -> String? = Keystrokes.baseCharacter) -> [Int: String] {
+        [9: "0", 10: character(27) ?? "-", 11: character(24) ?? "="]
+    }
+
+
     static func index(characters: String?, keyCode: UInt16) -> Int? {
         if let characters, characters.count == 1, let digit = Int(characters) {
             return digit == 0 ? 9 : digit - 1

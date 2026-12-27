@@ -1,10 +1,42 @@
+import AppKit
 import XCTest
 @testable import Pop
+
+/// 只构造按键值，直接交给模型。不会投递到系统或窗口。
+@MainActor
+func pickerKey(_ code: UInt16, repeatKey: Bool = false, command: Bool = false, characters: String = "") throws -> NSEvent {
+    try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero,
+                                   modifierFlags: command ? [.command] : [], timestamp: 0,
+                                   windowNumber: 0, context: nil, characters: characters,
+                                   charactersIgnoringModifiers: characters, isARepeat: repeatKey, keyCode: code))
+}
 
 @MainActor
 final class PluginChooserTests: XCTestCase {
     private func info(_ id: String, _ name: String) -> PluginInfo {
         PluginInfo(id: id, name: name, symbol: "star", summary: "\(name)的说明", accepts: [])
+    }
+
+    func testHeldActivationDoesNotRunOrInstallOnOpen() throws {
+        let packages = PluginCatalog.packages.filter { $0.id == "regexTest" }
+        let model = PluginChooserModel(plugins: [info("sample", "Sample"), info("other", "Other")], packages: packages)
+        var actions = [String]()
+        model.onRun = { actions.append($0.id) }
+        model.onInstall = { actions.append($0.id) }
+
+        XCTAssertTrue(try model.handleKey(pickerKey(36, repeatKey: true)))
+        XCTAssertTrue(try model.handleKey(pickerKey(125, repeatKey: true)))
+        XCTAssertEqual(model.selection, 1)
+        XCTAssertTrue(try model.handleKey(pickerKey(76, repeatKey: true)))
+        XCTAssertTrue(try model.handleKey(pickerKey(18, repeatKey: true, command: true, characters: "1")))
+        XCTAssertTrue(actions.isEmpty)
+        XCTAssertTrue(try model.handleKey(pickerKey(36)))
+        XCTAssertTrue(try model.handleKey(pickerKey(18, command: true, characters: "1")))
+        model.query = "regexTest"
+        XCTAssertEqual(model.selectedRowID, "package-regexTest")
+        XCTAssertTrue(try model.handleKey(pickerKey(36, repeatKey: true)))
+        XCTAssertTrue(try model.handleKey(pickerKey(76)))
+        XCTAssertEqual(actions, ["other", "sample", "regexTest"])
     }
 
     func testListsUninstalledPackagesOnlyWhenSearching() {

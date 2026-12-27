@@ -39,6 +39,23 @@ final class RouterTests: XCTestCase {
                        .direct(pluginID: BuiltinPluginID.translate))
     }
 
+    func testLookupSelectionRespectsTargetAndCustomWordRule() {
+        var settings = AppSettings()
+        settings.translation.foreignTarget = "en-GB"
+        XCTAssertEqual(decide("getHTTPResponse", settings: settings), .ring)
+        XCTAssertEqual(decide("BONJOUR", settings: settings), .direct(pluginID: BuiltinPluginID.translate))
+        settings.translation.foreignTarget = "zh-Hans"
+        XCTAssertEqual(decide("get_user_name", settings: settings), .direct(pluginID: BuiltinPluginID.translate))
+        XCTAssertEqual(decide("点击 get_user_name", settings: settings), .ring)
+        XCTAssertEqual(decide("中文・测试", settings: settings), .ring)
+        if let index = settings.rules.firstIndex(where: { $0.condition == .word }) {
+            settings.rules[index].enabled = true
+        }
+        XCTAssertEqual(decide("get_user_name", settings: settings), .direct(pluginID: BuiltinPluginID.dictionary))
+        XCTAssertEqual(decide("«Bonjour!»", settings: settings), .direct(pluginID: BuiltinPluginID.dictionary))
+        XCTAssertEqual(decide("Open File", settings: settings), .direct(pluginID: BuiltinPluginID.translate))
+    }
+
     func testImageGoesToOCR() {
         let content = ContentClassifier.classify(.image(Data([0x89, 0x50])))
         XCTAssertEqual(Router.decide(content, settings: AppSettings(), catalog: catalog), .direct(pluginID: BuiltinPluginID.ocr))

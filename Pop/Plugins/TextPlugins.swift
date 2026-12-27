@@ -1,6 +1,5 @@
 import AppKit
 import AVFoundation
-import CoreServices
 
 struct DictionaryPlugin: PopPlugin {
     let info = PluginInfo(id: BuiltinPluginID.dictionary, name: String(localized: "词典"), symbol: "character.book.closed",
@@ -8,40 +7,16 @@ struct DictionaryPlugin: PopPlugin {
 
     @MainActor func run(_ content: ClassifiedContent, context: PluginContext) async -> PluginOutcome {
         guard let text = content.text else { return .failure(String(localized: "没有可查询的词")) }
-        var buttons: [CardButton] = []
-        if let encoded = text.addingPercentEncoding(withAllowedCharacters: .popURLValueAllowed),
-           let url = URL(string: "dict://\(encoded)") {
-            buttons.append(CardButton(title: String(localized: "在词典中打开"), action: .open(url)))
+        guard LookupSelection(text) != nil else {
+            return .card(ResultCard(title: info.name, body: String(localized: "请选择一个词或短语，或翻译整段文字。"),
+                                    buttons: context.settings.isInstalled(BuiltinPluginID.translate)
+                                        ? [CardButton(title: String(localized: "翻译"), action: .translate(text))] : []))
         }
-        let range = CFRange(location: 0, length: (text as NSString).length)
-        guard let definition = DCSCopyTextDefinition(nil, text as CFString, range)?.takeRetainedValue() as String? else {
-            return .card(ResultCard(title: String(localized: "词典"), body: String(localized: "系统词典里没有找到「\(text)」。可以在「词典」App 的设置里启用更多词典。"),
-                                    buttons: buttons))
-        }
-        if VocabularyStore.isWordLike(text) {
-            buttons.append(CardButton(title: String(localized: "加入生词本"), action: .addToVocabulary(word: text, translation: Self.brief(definition, word: text),
-                                                                                source: content.language, target: nil)))
-        }
-        return .card(ResultCard(title: text, body: Self.format(definition), copyText: definition, buttons: buttons))
+        return .lookup(text: text, language: content.language)
     }
 
-    /// 存进生词本的简短释义：去掉开头重复的词，最多 120 个字
     static func brief(_ definition: String, word: String) -> String {
-        var text = definition.components(separatedBy: .whitespacesAndNewlines).filter { !$0.isEmpty }.joined(separator: " ")
-        if text.lowercased().hasPrefix(word.lowercased()) {
-            text = String(text.dropFirst(word.count))
-        }
-        text = text.trimmingCharacters(in: .whitespacesAndNewlines.union(CharacterSet(charactersIn: "|")))
-        return text.count > 120 ? String(text.prefix(120)) + "…" : text
-    }
-
-    /// 系统返回的释义挤在一行里，在义项编号和分隔符前断行，读起来轻松一些。
-    static func format(_ definition: String) -> String {
-        var result = definition
-        for marker in [" ▶", " ▸", " • ", " | "] {
-            result = result.replacingOccurrences(of: marker, with: "\n" + marker.trimmingCharacters(in: .whitespaces) + " ")
-        }
-        return result
+        DictionaryLayout(definition, term: word).summary
     }
 }
 

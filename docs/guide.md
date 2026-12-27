@@ -59,6 +59,19 @@ Which actions are installed, which slot each one takes, and which kind of conten
 | Settings backup | Export a file in Settings → Backup and import it on another Mac: ring layouts (including per-app rings), installed actions, custom plugins, rules, triggers and action shortcuts, translation, clipboard and AI API settings (except the API key). Official builds do not provide automatic iCloud sync |
 | Updates | Reads GitHub Releases directly (beta versions optional). After downloading, Pop verifies the SHA-256 checksum and code signature before replacing Pop.app and restarting. New versions are announced with a notification and a download arrow on the menu bar icon, without interrupting you; after updating, the first launch sends a notification about what’s new |
 
+### Translation and dictionary
+
+Select a word or short phrase and press **⌘D** in the translation card to switch to Dictionary. Press it again to return. To look up a word locally first, choose Dictionary on the ring or enable the single-word rule. Translation starts with your chosen engine when you switch to Translate.
+
+- Pop looks up `Apple` first when you select `“Apple,”`. The spelling matters for pairs such as `US` and `us`.
+- For `getUserName` or `snake_case`, press **⌘I** to translate the original spelling or the separated words. The original stays visible.
+- When no full entry is available, press **⌘1** through **⌘6** to choose among the words found. Copy and Add to Vocabulary apply to that word. Use **⌘E** to hide or show marked examples. Copy still includes the complete entry.
+- Click **Join word** or press **⌘I** to rejoin a word split across lines. Press it again to restore the selection. Pop joins soft hyphen breaks by default and can keep hyphens in dictionary matches such as `well-known`.
+- If the detected language pair is unavailable, Pop may suggest an installed source language. Click the suggestion if it matches your text. No download is needed.
+- For PDF line breaks, Pop tries joined and hyphenated spellings. For dotted abbreviations such as `U.S.`, it also tries `US`.
+- Expand long selections to review the source. In Compare, Retry runs only the failed engine. Switching spelling can reuse short translations for the current language pair until you close the card.
+- Entries and formatting depend on your Mac’s dictionaries. If System Translation misidentifies a short word, change the source language to the left of the arrow.
+
 ### Plugins
 
 Some actions come as separate plugin bundles that aren't part of the Pop download. Install one when you need it under Plugins at the top of Settings → Actions: it downloads from this version's GitHub release in a few seconds and works right away, without a restart. You can also search for it in All Actions on the ring: plugins that aren't installed are listed after the installed actions; click one (or select it and press Return) to install it, and it runs right away if it can handle the current content. Each plugin shows its download size and how much space it takes once installed. Click Uninstall when you no longer need it: the plugin and its settings are deleted, and the action is removed from the ring and from shortcuts. The installation list can be exported with your settings and imported on another Mac; plugin bundles must be downloaded on each Mac.

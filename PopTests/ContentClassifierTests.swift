@@ -29,6 +29,43 @@ final class ContentClassifierTests: XCTestCase {
         XCTAssertEqual(kinds("用 React 写一个组件"), [.text, .chineseText])
     }
 
+    func testExplicitAndSelectedTextAgreeOnLanguage() {
+        for text in ["保存 Settings", "点击 get_user_name", "点击 getUserName", "中文・测试"] {
+            let content = ContentClassifier.classify(.text(text))
+            XCTAssertTrue(content.kinds.contains(.chineseText), text)
+            XCTAssertEqual(content.language?.hasPrefix("zh"), true, text)
+            XCTAssertEqual(ContentClassifier.dominantLanguage(text), content.language, text)
+        }
+        for text in ["The word 你好 means hello", "日本語のテキスト", "한글 안내", "Le musée ouvre à neuf heures."] {
+            let content = ContentClassifier.classify(.text(text))
+            XCTAssertTrue(content.kinds.contains(.foreignText), text)
+            XCTAssertEqual(ContentClassifier.dominantLanguage(text), content.language, text)
+        }
+    }
+
+    func testLookupWordsKeepOriginalTextAndUseIdentifierComponentsForRecognition() {
+        for text in ["getUserName", "getHTTPResponse", "get_user_name", "GET_USER_BY_ID",
+                     "camelCase", "snake_case", "HTTPServerError", "HTTPServerURL", "HTTP2Server", "SwiftUI", "JavaScript", "“Apple,”", "Open"] {
+            let content = ContentClassifier.classify(.text(text))
+            XCTAssertEqual(content.text, text)
+            XCTAssertEqual(content.kinds, [.text, .foreignText, .word], text)
+            XCTAssertEqual(content.language, "en", text)
+            XCTAssertEqual(ContentClassifier.dominantLanguage(text), content.language, text)
+        }
+        for text in ["Bonjour", "BONJOUR", "«Bonjour!»"] {
+            let content = ContentClassifier.classify(.text(text))
+            XCTAssertEqual(content.language, "fr", text)
+            XCTAssertTrue(content.kinds.contains(.word), text)
+            XCTAssertEqual(content.text, text)
+        }
+        for (word, language) in [("Hola", "es"), ("GutenTag", "de"), ("BonjourMonde", "fr"), ("über", "de")] {
+            XCTAssertEqual(ContentClassifier.dominantLanguage(word), language)
+        }
+        XCTAssertFalse(kinds("Open File").contains(.word))
+        XCTAssertEqual(kinds("abc123def456ghi789"), [.text])
+        XCTAssertEqual(kinds("https://example.com/get_user_name"), [.text, .url])
+    }
+
     func testLinksAndEmail() {
         let url = ContentClassifier.classify(.text("https://github.com/whrss9527/pop"))
         XCTAssertEqual(url.kinds, [.text, .url])
@@ -118,6 +155,9 @@ final class ContentClassifierTests: XCTestCase {
 
     func testScriptProfile() {
         XCTAssertTrue(ScriptProfile("中文").isChinese)
+        XCTAssertFalse(ScriptProfile("・").hasLetters)
+        XCTAssertFalse(ScriptProfile("日本語ﾃｽﾄ").isChinese)
+        XCTAssertEqual(ScriptProfile("点击 get_user_name").otherWords, 3)
         XCTAssertFalse(ScriptProfile("日本語のテキスト").isChinese)
         XCTAssertFalse(ScriptProfile("한국어 텍스트").isChinese)
         XCTAssertFalse(ScriptProfile("12345 !!").hasLetters)

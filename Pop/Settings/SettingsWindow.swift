@@ -48,7 +48,23 @@ enum SettingsTab: String, CaseIterable, Identifiable, Hashable {
 
 @MainActor
 final class SettingsNavigation: ObservableObject {
-    @Published var tab: SettingsTab = .general
+    private let downloads: TranslationDownloadRequest
+
+    init(downloads: TranslationDownloadRequest) {
+        self.downloads = downloads
+    }
+
+    // 由实际导航而非表单行的可见性决定何时结束请求，避免滚动和快速重入误取消。
+    @Published var tab: SettingsTab = .general {
+        didSet {
+            if oldValue == .translation && tab != .translation { downloads.leavePage() }
+        }
+    }
+
+    func windowClosed() {
+        if tab == .translation { downloads.leavePage() }
+    }
+
     /// 「功能」页上打开着插件库
     @Published var showsPluginLibrary = false
 }
@@ -56,11 +72,12 @@ final class SettingsNavigation: ObservableObject {
 /// 设置窗口用 AppKit 自己管理：菜单栏 App 从 AppKit 代码里打开 SwiftUI Settings 场景并不可靠。
 @MainActor
 final class SettingsWindowController: NSObject, NSWindowDelegate {
-    let navigation = SettingsNavigation()
+    let navigation: SettingsNavigation
     private var window: NSWindow?
     private let makeContent: (SettingsNavigation) -> AnyView
 
-    init(makeContent: @escaping (SettingsNavigation) -> AnyView) {
+    init(downloads: TranslationDownloadRequest, makeContent: @escaping (SettingsNavigation) -> AnyView) {
+        navigation = SettingsNavigation(downloads: downloads)
         self.makeContent = makeContent
         super.init()
     }
@@ -122,6 +139,8 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
     }
 
     func windowWillClose(_ notification: Notification) {
+        // 关闭时窗口和根视图会复用，不能只依赖 SwiftUI 的 onDisappear。
+        navigation.windowClosed()
         NSApp.setActivationPolicy(.accessory)
     }
 }

@@ -39,6 +39,9 @@ enum HeadlessRunner {
             return .success(Self.text(of: card))
         case .replace(let replacement):
             return .success(replacement)
+        case .lookup(let original, _):
+            guard let selection = LookupSelection(original) else { return .failure(Failure(String(localized: "没有可查询的词"))) }
+            return .success(await LocalDictionary.shared.lookup(selection).plainText)
         case .translate(let original, let language):
             return await translate(original, language: language, settings: settings, services: services)
         case .ai(let spec):

@@ -1,3 +1,4 @@
+import AppKit
 import XCTest
 @testable import Pop
 
@@ -26,6 +27,21 @@ final class SnippetTests: XCTestCase {
         let lossy = try JSONDecoder().decode(AppSettings.self, from: Data(#"{"snippets": [{"title": "坏的"}, {"title": "好的", "text": "hi"}]}"#.utf8))
         XCTAssertEqual(lossy.snippets.map(\.title), ["好的"])
         XCTAssertFalse(lossy.snippets[0].id.isEmpty)
+    }
+
+    @MainActor
+    func testHeldActivationCannotPasteOnOpen() throws {
+        let model = SnippetPickerModel(snippets: [Snippet(title: "One", text: "A"), Snippet(title: "Two", text: "B")])
+        var pasted = [String]()
+        model.onPaste = { pasted.append($0.text) }
+        XCTAssertTrue(try model.handleKey(pickerKey(36, repeatKey: true)))
+        XCTAssertTrue(try model.handleKey(pickerKey(125, repeatKey: true)))
+        XCTAssertTrue(try model.handleKey(pickerKey(76, repeatKey: true)))
+        XCTAssertTrue(try model.handleKey(pickerKey(18, repeatKey: true, command: true, characters: "1")))
+        XCTAssertTrue(pasted.isEmpty)
+        XCTAssertTrue(try model.handleKey(pickerKey(76)))
+        XCTAssertTrue(try model.handleKey(pickerKey(18, command: true, characters: "1")))
+        XCTAssertEqual(pasted, ["B", "A"])
     }
 
     @MainActor

@@ -251,6 +251,8 @@ enum PluginOutcome: Equatable {
     case done(toast: String?)
     /// 展示结果卡片
     case card(ResultCard)
+    /// 打开本地词典，只有用户主动切到翻译才调用翻译引擎。
+    case lookup(text: String, language: String?)
     /// 交给翻译卡片处理
     case translate(text: String, language: String?)
     /// 把文字写回原来的 App，替换选中的内容

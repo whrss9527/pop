@@ -59,7 +59,7 @@ final class AppController {
         let appUpdater = updater
         let downloadRequest = downloads
         let clipboardService = clipboard
-        settingsWindow = SettingsWindowController { navigation in
+        settingsWindow = SettingsWindowController(downloads: downloadRequest) { navigation in
             AnyView(
                 SettingsRootView(navigation: navigation)
                     .environmentObject(store)
