@@ -43,6 +43,20 @@ final class ContentClassifierTests: XCTestCase {
         }
     }
 
+    func testStandaloneEnglishHintsKeepSelectionAndRespectSentenceContext() {
+        for text in ["“Apple,”", "apple", "APPLE", "Send", "send", "「SEND！」", "Open…", "“RETRY”"] {
+            let content = ContentClassifier.classify(.text(text))
+            XCTAssertEqual(content.text, text)
+            XCTAssertEqual(content.language, "en", text)
+            XCTAssertEqual(ContentClassifier.dominantLanguage(text), "en", text)
+        }
+        for (text, language) in [("«Bonjour!»", "fr"), ("über", "de"), ("发送给 Apple", "zh"),
+                                 ("Ich möchte diese Nachricht senden.", "de"),
+                                 ("Le magasin Apple est ouvert le dimanche.", "fr")] {
+            XCTAssertTrue(ContentClassifier.dominantLanguage(text)?.hasPrefix(language) == true, text)
+        }
+    }
+
     func testLookupWordsKeepOriginalTextAndUseIdentifierComponentsForRecognition() {
         for text in ["getUserName", "getHTTPResponse", "get_user_name", "GET_USER_BY_ID",
                      "camelCase", "snake_case", "HTTPServerError", "HTTPServerURL", "HTTP2Server", "SwiftUI", "JavaScript", "“Apple,”", "Open"] {
