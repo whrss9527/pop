@@ -78,17 +78,11 @@ enum ContentClassifier {
             // XML、SQL 这类代码也只当普通文字
         } else {
             let profile = ScriptProfile(text)
-            if profile.isChinese {
-                content.kinds.insert(.chineseText)
-                let detected = dominantLanguage(text)
-                content.language = detected?.hasPrefix("zh") == true ? detected : "zh-Hans"
-            } else if profile.hasLetters {
-                content.kinds.insert(.foreignText)
-                let detected = dominantLanguage(text)
-                content.language = detected?.hasPrefix("zh") == true ? nil : detected
-            }
-            if profile.hasLetters, isSingleWord(text) {
-                content.kinds.insert(.word)
+            if profile.hasLetters {
+                let lookup = LookupSelection(text)
+                content.kinds.insert(profile.isChinese ? .chineseText : .foreignText)
+                content.language = dominantLanguage(text, profile: profile, lookup: lookup)
+                if lookup?.isWord == true { content.kinds.insert(.word) }
             }
         }
         return content
@@ -101,16 +95,9 @@ enum ContentClassifier {
             && ScriptProfile(text).han == 0
     }
 
-    /// 单个英文单词（可以带连字符、撇号），或者不超过 8 个字的纯中文词。
+    /// 与词典共用短选区的清理和分词规则，不修改原始选区。
     static func isSingleWord(_ text: String) -> Bool {
-        guard text.count <= 40, text.first?.isLetter == true, text.last?.isLetter == true else { return false }
-        let allowed = text.allSatisfy { $0.isLetter || $0 == "-" || $0 == "'" || $0 == "’" }
-        guard allowed else { return false }
-        let profile = ScriptProfile(text)
-        if profile.han > 0 {
-            return profile.han == text.count && text.count <= 8
-        }
-        return text.count >= 2 && profile.kana == 0 && profile.hangul == 0
+        LookupSelection(text)?.isWord == true
     }
 
     /// 选中的是一个本机上存在的路径（/ 或 ~/ 开头）。
@@ -156,9 +143,100 @@ enum ContentClassifier {
         return Calculator.evaluate(text) != nil
     }
 
+    /// 截图、剪贴板和选词翻译共用语种判断。显式翻译仍只分析开头的短样本。
     static func dominantLanguage(_ text: String) -> String? {
+        let sample = String(text.prefix(2000))
+        return dominantLanguage(sample, profile: ScriptProfile(sample), lookup: LookupSelection(sample))
+    }
+
+    private static let technicalTerms: Set<String> = [
+        "API", "HTTP", "HTTPS", "JSON", "XML", "URL", "HTML", "SQL", "UUID", "UTF",
+        "CSV", "PDF", "CSS", "SDK", "CPU", "GPU", "DNS", "TCP", "UDP", "SSH"
+    ]
+
+    // 短代码中，技术缩写和英语组成词同时出现才作为额外证据。不要用 URL 覆盖法语等语境。
+    private static let codeWords: Set<String> = [
+        "get", "set", "parse", "by", "user", "file", "name", "document", "parser", "server", "request",
+        "response", "error", "status", "address", "code", "token", "client", "network", "enabled", "is",
+        "valid", "load", "save", "data", "to", "from", "read", "write", "key", "database", "string"
+    ]
+
+    private static func isEnglishCode(_ lookup: LookupSelection) -> Bool {
+        guard lookup.isIdentifier else { return false }
+        var technical = false, english = false
+        for word in lookup.components {
+            let base = word.trimmingCharacters(in: .decimalDigits)
+            if technicalTerms.contains(base) || base.lowercased() == "id" {
+                technical = true
+            } else if codeWords.contains(base.lowercased()) {
+                english = true
+            } else {
+                return false
+            }
+        }
+        return technical && english
+    }
+
+    // 只对界面常见的短命令放宽英语排名，仍要求系统给出足够的英语置信度。
+    private static let interfaceVerbs: Set<String> = [
+        "cancel", "delete", "update", "reset", "send", "hide", "retry", "close", "save", "open", "copy",
+        "paste", "undo", "download", "share", "edit", "continue", "allow", "apply", "search", "print"
+    ]
+
+    /// 只在系统无法翻译当前语言对时使用，提示用户确认，不更改识别结果。
+    static func alternateSource(for text: String, source: String?, target: String) -> String? {
+        guard let source, text.utf8.count <= 256 else { return nil }
+        if source == "zh-Hant" || source == "zh-Hans" {
+            let other = source == "zh-Hant" ? "zh-Hans" : "zh-Hant"
+            let transform = StringTransform(source == "zh-Hant" ? "Hant-Hans" : "Hans-Hant")
+            guard !target.hasPrefix("zh"), ScriptProfile(text).isChinese,
+                  text.applyingTransform(transform, reverse: false) == text else { return nil }
+            return other
+        }
+        guard source != "en", target != "en", text.utf8.count <= 80,
+              text.contains(where: { $0.isLetter }),
+              text.allSatisfy({ $0.isASCII || $0.isPunctuation }) else { return nil }
         let recognizer = NLLanguageRecognizer()
-        recognizer.processString(String(text.prefix(2000)))
-        return recognizer.dominantLanguage?.rawValue
+        recognizer.processString(text)
+        let scores = recognizer.languageHypotheses(withMaximum: 5)
+        guard let english = scores[.english], let best = scores.values.max(),
+              english >= 0.08, english * 4 >= best else { return nil }
+        return "en"
+    }
+
+    private static func dominantLanguage(_ text: String, profile: ScriptProfile, lookup: LookupSelection?) -> String? {
+        guard profile.hasLetters else { return nil }
+        let recognizer = NLLanguageRecognizer()
+        recognizer.processString(lookup?.term ?? String(text.prefix(2000)))
+        let detected = recognizer.dominantLanguage?.rawValue
+        if profile.isChinese {
+            return detected?.hasPrefix("zh") == true ? detected : "zh-Hans"
+        }
+
+        if detected != "en", let lookup, lookup.isWord, lookup.term.utf8.allSatisfy({ $0 < 128 }) {
+            if lookup.isProductName || technicalTerms.contains(lookup.term) || isEnglishCode(lookup) { return "en" }
+            if interfaceVerbs.contains(lookup.term.lowercased()) {
+                let scores = recognizer.languageHypotheses(withMaximum: 4)
+                if let english = scores[.english], let best = scores.values.max(),
+                   best < 0.5, english >= 0.1, english * 3 >= best { return "en" }
+            }
+            // 先看拆开的自然语言。HTTPServerError 连写时可能被识别成挪威语，
+            // 但不要用 HTTP 覆盖明确的非英语语境。
+            if lookup.isIdentifier, let expanded = lookup.expanded {
+                recognizer.reset()
+                recognizer.processString(expanded)
+                if recognizer.dominantLanguage == .english { return "en" }
+                if lookup.components.contains(where: { technicalTerms.contains($0.trimmingCharacters(in: .decimalDigits)) }),
+                   (recognizer.languageHypotheses(withMaximum: 1).values.first ?? 0) < 0.5 {
+                    return "en"
+                }
+            }
+            // 单个拉丁词的第一候选经常不可靠。英文须在前两位且与低分首选足够接近。
+            // 对高置信度、带变音符号的词或短语保留系统判断。
+            let scores = recognizer.languageHypotheses(withMaximum: 2)
+            if let english = scores[.english], let best = scores.values.max(),
+               best < (lookup.isIdentifier ? 0.5 : 0.4), english >= 0.1, english * 3 >= best { return "en" }
+        }
+        return detected?.hasPrefix("zh") == true ? nil : detected
     }
 }

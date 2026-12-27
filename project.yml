@@ -14,7 +14,7 @@ configFiles:
 settings:
   base:
     SWIFT_VERSION: "5.0"
-    MARKETING_VERSION: "0.74.0"
+    MARKETING_VERSION: "0.75.0"
     CURRENT_PROJECT_VERSION: "1"
     CODE_SIGN_STYLE: Automatic
     DEAD_CODE_STRIPPING: YES
@@ -55,6 +55,23 @@ targets:
         INFOPLIST_FILE: Config/PopUIFixture-Info.plist
         GENERATE_INFOPLIST_FILE: NO
         SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) POP_UI_FIXTURE"
+        CODE_SIGNING_ALLOWED: NO
+        ENABLE_HARDENED_RUNTIME: NO
+        ENABLE_DEBUG_DYLIB: NO
+
+  # 单独的手工验收包。默认使用离线合成回包，真实翻译只使用系统语言包。
+  PopTranslationLab:
+    type: application
+    platform: macOS
+    sources:
+      - path: Pop
+        excludes: [App/PopMain.swift, App/PopIntents.swift, Resources/Info.plist, "Resources/*.entitlements"]
+      - path: TranslationLab
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: io.github.whrss9527.pop.translation-lab
+        INFOPLIST_FILE: Config/TranslationLab-Info.plist
+        GENERATE_INFOPLIST_FILE: NO
         CODE_SIGNING_ALLOWED: NO
         ENABLE_HARDENED_RUNTIME: NO
         ENABLE_DEBUG_DYLIB: NO
@@ -1206,6 +1223,12 @@ targets:
         GENERATE_INFOPLIST_FILE: YES
 
 schemes:
+  PopTranslationLab:
+    build:
+      targets:
+        PopTranslationLab: all
+    run:
+      config: Debug
   PopUIFixture:
     build:
       targets:

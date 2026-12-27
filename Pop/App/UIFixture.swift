@@ -240,12 +240,12 @@ private final class UIFixtureState: ObservableObject {
     }
 
     func activate(_ index: Int) {
+        guard ring.committed == nil else { return }
         NSApp.keyWindow?.makeFirstResponder(nil)
         if ring.isOverflow(index) {
-            ring.overflowSelection = ring.slots.first(where: \.enabled)?.id ?? 0
+            ring.setHovered(nil)
             showOverflow = true
-        } else if let info = ring.selectablePlugin(at: index) {
-            ring.commit(index)
+        } else if let info = ring.commitPlugin(at: index) {
             showOverflow = false
             selected(info, displayName: ring.slots[index].displayName)
         }
@@ -269,33 +269,20 @@ private final class UIFixtureState: ObservableObject {
         translationOpen = true
     }
 
-    /// 键盘分发是 fixture 适配器；列表直接复用生产 handleKey，圆盘复用生产选择/移动模型。
+    /// Esc 重置样例；其余按键复用生产圆盘与「更多」的分派逻辑。
     func handleKey(_ event: NSEvent) -> Bool {
         guard !libraryOpen else { return false }
         if scene == 1 { return chooser.handleKey(event) }
         guard scene == 0 else { return false }
-        if showOverflow {
-            switch event.keyCode {
-            case 123, 126:
-                ring.overflowSelection = (ring.overflowSelection - 1 + ring.slots.count) % max(ring.slots.count, 1)
-                return true
-            case 124, 125:
-                ring.overflowSelection = (ring.overflowSelection + 1) % max(ring.slots.count, 1)
-                return true
-            case 36, 76: activate(ring.overflowSelection); return true
-            case 53: showOverflow = false; ring.resetSelection(); return true
-            default: return false
-            }
-        }
-        switch event.keyCode {
-        case 123, 126: ring.setHovered(ring.nextVisibleSlot(by: -1)); return true
-        case 124, 125: ring.setHovered(ring.nextVisibleSlot(by: 1)); return true
-        case 36, 76:
-            if let index = ring.hovered { activate(index) }
+        if event.keyCode == 53 {
+            showOverflow = false
+            ring.resetSelection()
             return true
-        case 53: ring.resetSelection(); return true
-        default: return false
         }
+        return ring.handleMenuKey(code: event.keyCode, characters: event.charactersIgnoringModifiers,
+                                  modifiers: event.modifierFlags, isRepeat: event.isARepeat,
+                                  inOverflow: showOverflow, onSelect: activate,
+                                  onBack: { showOverflow = false; ring.resetSelection() })
     }
 
     /// 与生产语言设置一样重开后生效，但只用新进程参数，不写系统或生产 App 偏好。
@@ -360,6 +347,8 @@ private struct UIFixtureView: View {
         .environment(\.openURL, OpenURLAction { _ in .discarded })
         .onChange(of: state.ringParameters) { _, _ in state.resetRing() }
         .onChange(of: state.loading) { _, _ in state.updateLoading() }
+        // 正式浮窗会替换圆盘；样例用叠层，避免辅助功能同时读到背景按钮。
+        .accessibilityHidden(state.showOverflow)
         .overlay {
             if state.showOverflow {
                 // 仍在同一个隔离窗口内，让窗口自己的键盘适配器处理更多列表。

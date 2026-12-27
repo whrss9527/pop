@@ -42,7 +42,7 @@ final class SelectionReader: @unchecked Sendable {
         guard !Self.skipsReading, let pid, pid != ProcessInfo.processInfo.processIdentifier else { return nil }
         return await withCheckedContinuation { continuation in
             queue.async {
-                continuation.resume(returning: self.accessibleSelectionWithBounds())
+                continuation.resume(returning: self.accessibleSelectionWithBounds(pid: pid))
             }
         }
     }
@@ -105,9 +105,13 @@ final class SelectionReader: @unchecked Sendable {
         return text.isEmpty ? .empty : .text(text)
     }
 
-    private func accessibleSelectionWithBounds() -> (text: String, bounds: CGRect?)? {
+    private func accessibleSelectionWithBounds(pid: pid_t) -> (text: String, bounds: CGRect?)? {
         let system = AXUIElementCreateSystemWide()
+        // 等待选区更新时可能已经切换了前台程序。先核对焦点归属，再取文字。
+        var owner: pid_t = 0
         guard let focused = axElement(system, kAXFocusedUIElementAttribute),
+              AXUIElementGetPid(focused, &owner) == .success, owner == pid,
+              axString(focused, kAXSubroleAttribute) != kAXSecureTextFieldSubrole,
               let text = axValue(focused, kAXSelectedTextAttribute) as? String,
               !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
         // 选区在屏幕上的位置：有的 App 给不出来，这时工具条对着鼠标

@@ -2,6 +2,17 @@
 
 English notes start with 0.74.0. Earlier versions are only in [CHANGELOG.md](CHANGELOG.md) (Chinese).
 
+## 0.75.0 (2026-12-27)
+
+- Switch between translation and dictionary with ⌘D. Browse local definitions by part of speech, sense and example. Looking up a word directly leaves translation engines idle.
+- Look up capitalized or quoted words, camelCase and snake_case. Toggle split words with ⌘I or use ⌘1 through ⌘6 to browse individual definitions.
+- Look up words split across PDF lines, typographic ligatures and dotted abbreviations. Split-word translation keeps surrounding quotes and brackets.
+- Pop recognizes more English commands and keeps names like IPv6 and OAuth2 intact. If a language pair is unavailable, the card can suggest an installed source language.
+- Expand long source text or retry a single failed engine in Compare. Rapid streaming updates are grouped, and switching spelling can reuse a completed short translation.
+- Arrow keys skip unavailable actions on the ring and in More. The list highlights the selection and shows the keys for slots 10 through 12.
+- Holding Return while opening a list no longer triggers its first action. Confirming quickly won't run a ring action twice.
+- Changing the highlighted action creates fewer temporary lists. Pop also checks file links before opening them.
+
 ## 0.74.0 (2026-12-04)
 
 - **English release notes**: With the English interface, Settings → Updates, the notice after an update and the GitHub release page show English notes.

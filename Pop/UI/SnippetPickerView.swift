@@ -43,22 +43,18 @@ final class SnippetPickerModel: ObservableObject {
         case 126: // ↑
             move(-1)
             return true
-        case 36, 76: // Return / Enter
-            if results.indices.contains(selection) {
-                onPaste(results[selection])
-            }
-            return true
         default:
             break
         }
-        if event.modifierFlags.contains(.command),
-           let characters = event.charactersIgnoringModifiers, let digit = Int(characters), (1...9).contains(digit) {
-            if results.indices.contains(digit - 1) {
-                onPaste(results[digit - 1])
+        return PickerActivation.handle(event, onReturn: {
+            if results.indices.contains(selection) {
+                onPaste(results[selection])
             }
-            return true
-        }
-        return false
+        }, onShortcut: { index in
+            if results.indices.contains(index) {
+                onPaste(results[index])
+            }
+        })
     }
 }
 

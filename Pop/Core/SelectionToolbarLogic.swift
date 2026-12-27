@@ -3,6 +3,23 @@ import Foundation
 
 /// 选中文字后弹出的工具条：什么时候去读选区、放哪些功能、摆在哪里。
 enum SelectionToolbarLogic {
+    /// 位置不可用时只做短期去重，不长期保留上次选中的整段文字。
+    struct RecentSelection {
+        private let pid: pid_t
+        private let fingerprint: Int
+        private let time: ContinuousClock.Instant
+
+        init(pid: pid_t, text: String, now: ContinuousClock.Instant = .now) {
+            self.pid = pid
+            self.fingerprint = text.hashValue
+            self.time = now
+        }
+
+        func matches(pid: pid_t, text: String, now: ContinuousClock.Instant = .now) -> Bool {
+            self.pid == pid && time.duration(to: now) < .seconds(8) && fingerprint == text.hashValue
+        }
+    }
+
     /// 拖动多远才算拖着选了一段（点）
     static let minimumDrag: CGFloat = 8
     /// 工具条上最多放几个功能

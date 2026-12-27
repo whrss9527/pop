@@ -1092,14 +1092,17 @@ struct DeepLKeyView: View {
 
 struct LanguagePackView: View {
     @EnvironmentObject private var request: TranslationDownloadRequest
-    @State private var status: LanguageAvailability.Status? = nil
-    @State private var configuration: TranslationSession.Configuration? = nil
-    @State private var message: String? = nil
 
     var body: some View {
+        let pair = request.pair
         VStack(alignment: .leading, spacing: 10) {
             HStack {
                 Picker("原文", selection: $request.source) {
+                    if pair.source.isEmpty {
+                        Text("请选择原文语言").tag("")
+                    } else if !LanguageOption.translationTargets.contains(where: { $0.id == pair.source }) {
+                        Text(LanguageOption.name(for: pair.source)).tag(pair.source)
+                    }
                     ForEach(LanguageOption.translationTargets) { option in
                         Text(option.name).tag(option.id)
                     }
@@ -1116,84 +1119,76 @@ struct LanguagePackView: View {
                 Text(statusText)
                     .foregroundStyle(.secondary)
                 Spacer()
-                Button("下载语言包", action: startDownload)
-                    .disabled(status == .unsupported || status == .installed)
+                Button("下载语言包", action: request.startDownload)
+                    .disabled(!request.canDownload)
             }
-            if let message {
+            if let message = request.message {
                 Text(message)
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
         }
-        .task(id: request.pairKey) {
-            await refresh()
+        .task(id: pair) {
+            guard !pair.source.isEmpty, request.activeDownload == nil else { return }
+            let result = await status(for: pair)
+            guard !Task.isCancelled else { return }
+            request.receive(result, for: pair)
         }
-        .translationTask(configuration) { session in
-            do {
-                // 用户同意下载以后就返回了，语言包（几百 MB）要在系统后台下完；
-                // 下完以前状态还是「未下载」，所以接着查，装好了才说已就绪
-                try await session.prepareTranslation()
-                await refresh()
-                if status != .installed {
-                    await MainActor.run { message = String(localized: "正在下载语言包，下完就能翻译（可能要几分钟）") }
-                    await waitUntilInstalled()
-                }
-                await MainActor.run {
-                    message = status == .installed
-                        ? String(localized: "语言包已就绪")
-                        : String(localized: "还没下完，系统会在后台接着下，下完就能翻译")
-                }
-            } catch {
-                await MainActor.run { message = String(localized: "下载没有完成：\(error.localizedDescription)") }
-                await refresh()
+        .background {
+            if let download = request.activeDownload {
+                // 语言对改变或面板关闭时移除任务，停止轮询，不打断系统已接受的后台下载。
+                Color.clear
+                    .translationTask(source: Locale.Language(identifier: pair.source),
+                                     target: Locale.Language(identifier: pair.target)) { session in
+                        await prepare(session, pair: pair, download: download)
+                    }
+                    .id(download)
             }
-        }
-        .onAppear(perform: startPendingDownload)
-        .onChange(of: request.pendingAutoStart) { _, _ in
-            startPendingDownload()
         }
     }
 
     private var statusText: String {
-        switch status {
-        case .none: return String(localized: "正在检查…")
-        case .some(.installed): return String(localized: "已安装")
-        case .some(.supported): return String(localized: "未下载")
-        case .some(.unsupported): return String(localized: "不支持这个语言组合")
-        case .some(_): return String(localized: "未知状态")
+        if request.source.isEmpty { return String(localized: "请选择原文语言") }
+        if request.activeDownload != nil {
+            return String(localized: "正在下载语言包，下完就能翻译（可能要几分钟）")
+        }
+        switch request.status {
+        case nil: return String(localized: "正在检查…")
+        case .installed: return String(localized: "已安装")
+        case .needsDownload: return String(localized: "未下载")
+        case .unsupported: return String(localized: "不支持这个语言组合")
+        case .failed(let error): return error
         }
     }
 
-    private func refresh() async {
-        let source = Locale.Language(identifier: request.source)
-        let target = Locale.Language(identifier: request.target)
-        status = await LanguageAvailability().status(from: source, to: target)
+    private func status(for pair: TranslationDownloadRequest.Pair) async -> SystemTranslationStatus {
+        guard pair.source != pair.target else { return .unsupported }
+        return await SystemTranslation.status(text: "", source: pair.source, target: pair.target)
     }
 
-    /// 等系统在后台把语言包下完：每 3 秒查一次，最多等 15 分钟；关掉设置页时这个任务会被取消
-    private func waitUntilInstalled() async {
-        for _ in 0..<300 {
-            try? await Task.sleep(for: .seconds(3))
-            if Task.isCancelled { return }
-            await refresh()
-            if status == .installed { return }
-        }
-    }
-
-    private func startPendingDownload() {
-        guard request.pendingAutoStart else { return }
-        request.pendingAutoStart = false
-        startDownload()
-    }
-
-    private func startDownload() {
-        message = nil
-        let source = Locale.Language(identifier: request.source)
-        let target = Locale.Language(identifier: request.target)
-        if configuration?.source == source, configuration?.target == target {
-            configuration?.invalidate()
-        } else {
-            configuration = TranslationSession.Configuration(source: source, target: target)
+    private func prepare(_ session: TranslationSession, pair: TranslationDownloadRequest.Pair, download: UUID) async {
+        guard !Task.isCancelled, request.activeDownload == download else { return }
+        do {
+            try await session.prepareTranslation()
+            // 系统可能只完成了下载确认。每 3 秒检查一次，最多 15 分钟。
+            for attempt in 0...300 {
+                if attempt > 0 { try await Task.sleep(for: .seconds(3)) }
+                guard !Task.isCancelled, request.activeDownload == download else { return }
+                let result = await status(for: pair)
+                guard !Task.isCancelled, request.activeDownload == download else { return }
+                request.receive(result, for: pair, download: download)
+                if result != .needsDownload {
+                    request.finish(download, message: result == .installed ? String(localized: "语言包已就绪") : nil)
+                    return
+                }
+            }
+            request.finish(download, message: String(localized: "还没下完，系统会在后台接着下，下完就能翻译"))
+        } catch {
+            guard !Task.isCancelled, request.activeDownload == download else { return }
+            let result = await status(for: pair)
+            guard !Task.isCancelled else { return }
+            request.receive(result, for: pair, download: download)
+            request.finish(download, message: result == .installed ? nil : String(localized: "下载没有完成：\(error.localizedDescription)"))
         }
     }
 }

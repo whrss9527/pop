@@ -217,13 +217,6 @@ final class ClipboardHistoryModel: ObservableObject {
         case 126: // ↑
             move(-1)
             return true
-        case 36, 76: // Return / Enter
-            if !marked.isEmpty {
-                onPasteText(mergedText)
-            } else if let item = selectedItem {
-                paste(item)
-            }
-            return true
         case 51, 117: // ⌫ / ⌦
             guard command else { return false }
             if let item = selectedItem {
@@ -233,7 +226,7 @@ final class ClipboardHistoryModel: ObservableObject {
         default:
             break
         }
-        guard command, let characters = event.charactersIgnoringModifiers?.lowercased() else { return false }
+        let characters = command ? event.charactersIgnoringModifiers?.lowercased() : nil
         if characters == "c", !marked.isEmpty {
             service.copy(text: mergedText)
             marked = []
@@ -245,13 +238,17 @@ final class ClipboardHistoryModel: ObservableObject {
             }
             return true
         }
-        if let digit = Int(characters), (1...9).contains(digit) {
-            if items.indices.contains(digit - 1) {
-                paste(items[digit - 1])
+        return PickerActivation.handle(event, onReturn: {
+            if !marked.isEmpty {
+                onPasteText(mergedText)
+            } else if let item = selectedItem {
+                paste(item)
             }
-            return true
-        }
-        return false
+        }, onShortcut: { index in
+            if items.indices.contains(index) {
+                paste(items[index])
+            }
+        })
     }
 }
 

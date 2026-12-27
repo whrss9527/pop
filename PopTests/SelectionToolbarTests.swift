@@ -2,6 +2,16 @@ import XCTest
 @testable import Pop
 
 final class SelectionToolbarTests: XCTestCase {
+    func testDuplicateSelectionExpiresWithoutRetainingTheFullText() {
+        let now = ContinuousClock.now
+        let stamp = SelectionToolbarLogic.RecentSelection(pid: 41, text: "camelCase", now: now)
+        XCTAssertTrue(stamp.matches(pid: 41, text: "camelCase", now: now + .seconds(2)))
+        XCTAssertFalse(stamp.matches(pid: 42, text: "camelCase", now: now))
+        XCTAssertFalse(stamp.matches(pid: 41, text: "camelcase", now: now))
+        XCTAssertFalse(stamp.matches(pid: 41, text: "camelCase", now: now + .seconds(8)))
+        XCTAssertLessThanOrEqual(MemoryLayout.size(ofValue: stamp), 48)
+    }
+
     /// 单击、拖文件不去读选区；拖着选了一段、双击选词、三击选段才读
     func testOnlyRealSelectionsAreChecked() {
         let origin = CGPoint(x: 100, y: 100)

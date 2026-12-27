@@ -18,6 +18,221 @@ final class RingAppearanceInteractionTests: XCTestCase {
         RingLayout(slots: catalog.map { Optional($0.id) }, appearance: appearance, customNames: ["appearance-0": alias])
     }
 
+    func testMenuKeysIgnoreShortcutsButAllowNumpadAndArrowFlags() {
+        for overflow in [false, true] {
+            let ring = model(layout())
+            ring.setHovered(0)
+            var actions = [Int]()
+            var backs = 0
+            func key(_ code: UInt16, _ characters: String?, _ flags: NSEvent.ModifierFlags) -> Bool {
+                ring.handleMenuKey(code: code, characters: characters, modifiers: flags, inOverflow: overflow,
+                                   onSelect: { actions.append($0) }, onBack: { backs += 1 })
+            }
+            for flag in [NSEvent.ModifierFlags.command, .option, .control, .shift, [.control, .command]] {
+                XCTAssertFalse(key(18, "1", flag))
+                XCTAssertFalse(key(36, nil, flag))
+                XCTAssertFalse(key(123, nil, flag))
+            }
+            XCTAssertTrue(actions.isEmpty)
+            XCTAssertEqual(backs, 0)
+            XCTAssertEqual(ring.hovered, 0)
+            XCTAssertTrue(key(125, nil, [.function, .numericPad]))
+            XCTAssertTrue(key(76, nil, .numericPad))
+            XCTAssertTrue(key(83, "1", [.capsLock, .numericPad]))
+            XCTAssertEqual(actions, [1, 0])
+            XCTAssertTrue(key(123, nil, .function))
+            XCTAssertEqual(key(51, nil, []), overflow)
+            XCTAssertEqual(backs, overflow ? 2 : 0)
+            XCTAssertEqual(ring.hovered, 0)
+        }
+    }
+
+    func testOverflowKeyLabelsMatchActualShortcutPositions() {
+        let fallback = RingKeySlot.alternateKeyLabels { _ in nil }
+        XCTAssertEqual(fallback, [9: "0", 10: "-", 11: "="])
+        XCTAssertEqual(RingKeySlot.index(characters: fallback[9], keyCode: 29), 9)
+        let localized = RingKeySlot.alternateKeyLabels { [27: ")", 24: "+"][$0] }
+        XCTAssertEqual(localized, [9: "0", 10: ")", 11: "+"])
+        for (slot, key) in [(10, UInt16(27)), (11, UInt16(24))] {
+            XCTAssertEqual(RingKeySlot.index(characters: localized[slot], keyCode: key), slot)
+        }
+    }
+
+    func testLastTwoHardwareKeysStayAvailableInRingAndMore() {
+        let ring = model(RingLayout(slots: Array(repeating: catalog[0].id, count: 12)))
+        for overflow in [false, true] {
+            var selected = [Int]()
+            func press(_ code: UInt16, _ characters: String?, _ modifiers: NSEvent.ModifierFlags = []) -> Bool {
+                ring.handleMenuKey(code: code, characters: characters, modifiers: modifiers,
+                                   inOverflow: overflow, onSelect: { selected.append($0) },
+                                   onBack: { XCTFail() })
+            }
+            XCTAssertTrue(press(27, ")"), "换键盘布局后仍按键位选第十一格")
+            XCTAssertTrue(press(24, "="))
+            XCTAssertFalse(press(27, "-", .command))
+            XCTAssertFalse(press(24, "=", .command))
+            XCTAssertEqual(selected, [10, 11])
+        }
+    }
+
+    func testMenuKeyRepeatsCannotRunTheFirstOverflowActionOrSwitchSlots() throws {
+        let ring = model(RingLayout(slots: Array(repeating: catalog[0].id, count: 12)))
+        ring.freezePlacement(anchor: .zero, safeFrame: CGRect(x: 0, y: 0, width: 180, height: 160))
+        XCTAssertTrue(try XCTUnwrap(ring.placement).hasOverflow)
+        ring.setHovered(ring.overflowID)
+        var actions = [Int]()
+        func key(_ code: UInt16, _ characters: String? = nil, repeatKey: Bool = false, overflow: Bool = false,
+                 modifiers: NSEvent.ModifierFlags = [], held: TriggerModifier? = nil) -> Bool {
+            ring.handleMenuKey(code: code, characters: characters, modifiers: modifiers, isRepeat: repeatKey,
+                               heldTrigger: held, inOverflow: overflow,
+                               onSelect: { actions.append($0) }, onBack: { XCTFail() })
+        }
+        XCTAssertTrue(key(36))
+        XCTAssertTrue(key(36, repeatKey: true, overflow: true))
+        XCTAssertTrue(key(29, "0", repeatKey: true, overflow: true))
+        XCTAssertTrue(key(125, repeatKey: true, overflow: true))
+        XCTAssertEqual(ring.overflowSelection, 1, "仍允许按住方向键连续移动")
+        XCTAssertEqual(actions, [ring.overflowID])
+        XCTAssertTrue(key(29, "0", overflow: true))
+        XCTAssertTrue(key(29, "0"))
+        XCTAssertTrue(key(18, "1", modifiers: .option, held: .option))
+        XCTAssertFalse(key(18, "1", modifiers: [.option, .command], held: .option))
+        XCTAssertEqual(actions, [ring.overflowID, 9, 9, 0])
+    }
+
+    func testCommittedMenuCannotDispatchAnotherPluginUntilReset() {
+        for overflow in [false, true] {
+            let ring = model(layout())
+            ring.setHovered(0)
+            var actions = [String]()
+            func key(_ code: UInt16, _ characters: String? = nil) {
+                _ = ring.handleMenuKey(code: code, characters: characters, modifiers: [], inOverflow: overflow,
+                                       onSelect: { if let plugin = ring.commitPlugin(at: $0) { actions.append(plugin.id) } },
+                                       onBack: { XCTFail("执行期间不能再返回圆盘") })
+            }
+            key(36)
+            key(36)
+            key(19, "2")
+            key(123)
+            XCTAssertEqual(actions, ["appearance-0"])
+            XCTAssertNil(ring.commitPlugin(at: 1))
+            XCTAssertEqual(ring.committed, 0)
+            ring.resetSelection()
+            key(19, "2")
+            XCTAssertEqual(actions, ["appearance-0", "appearance-1"])
+        }
+    }
+
+    func testRingActionStateTracksLoadingSelectionAndMore() throws {
+        let ring = model(RingLayout(slots: [nil, "appearance-1", "appearance-2", nil]), content: nil)
+        ring.setHovered(1)
+        XCTAssertFalse(ring.canActivateSlot(1))
+        XCTAssertFalse(ring.isSelectedAction(1))
+        ring.update(content: .empty)
+        XCTAssertFalse(ring.canActivateSlot(0))
+        XCTAssertTrue(ring.isSelectedAction(1))
+        ring.setHovered(ring.nextVisibleSlot(by: 1))
+        XCTAssertFalse(ring.isSelectedAction(1))
+        XCTAssertTrue(ring.isSelectedAction(2))
+        ring.resetSelection()
+        XCTAssertFalse(ring.isSelectedAction(2))
+
+        let compact = model(layout(), content: nil)
+        compact.freezePlacement(anchor: .zero, safeFrame: CGRect(x: 0, y: 0, width: 180, height: 160))
+        XCTAssertTrue(try XCTUnwrap(compact.placement).hasOverflow)
+        compact.setHovered(compact.overflowID)
+        XCTAssertTrue(compact.canActivateSlot(compact.overflowID))
+        XCTAssertTrue(compact.isSelectedAction(compact.overflowID))
+    }
+
+    func testRingArrowsSkipUnavailableSlotsInBothDirectionsAfterLoading() {
+        let text = PluginInfo(id: "text", name: "文本", symbol: "textformat", summary: "", accepts: [.text])
+        let ring = RingViewModel(layout: RingLayout(slots: [nil, catalog[1].id, text.id, catalog[3].id, nil]),
+                                 catalog: catalog + [text], installed: [catalog[1].id, text.id, catalog[3].id],
+                                 content: nil, hapticFeedback: {})
+        XCTAssertEqual(ring.nextVisibleSlot(by: 1), 0, "读取时仍可浏览所有格子")
+        ring.update(content: .empty)
+        XCTAssertEqual(ring.nextVisibleSlot(by: 1), 1)
+        XCTAssertEqual(ring.nextVisibleSlot(by: -1), 3)
+        ring.setHovered(1)
+        XCTAssertEqual(ring.nextVisibleSlot(by: 1), 3)
+        XCTAssertEqual(ring.nextVisibleSlot(by: -1), 3)
+        ring.update(content: ContentClassifier.classify(.text("hello")))
+        XCTAssertEqual(ring.nextVisibleSlot(by: 1), 2)
+        ring.setHovered(3)
+        XCTAssertEqual(ring.nextVisibleSlot(by: -1), 2)
+        XCTAssertEqual(ring.nextVisibleSlot(by: 1), 1)
+    }
+
+    func testRingArrowsKeepMoreReachableAndStillExplainFullyDisabledMenus() throws {
+        let ring = model(RingLayout(slots: Array(repeating: nil, count: 8)))
+        XCTAssertEqual(ring.nextVisibleSlot(by: 1), 0)
+        XCTAssertEqual(ring.nextVisibleSlot(by: -1), 7)
+        ring.freezePlacement(anchor: .zero, safeFrame: CGRect(x: 0, y: 0, width: 320, height: 240))
+        XCTAssertTrue(try XCTUnwrap(ring.placement).hasOverflow)
+        XCTAssertGreaterThan(ring.visibleSlots.count, 1)
+        for delta in [1, -1] {
+            XCTAssertEqual(ring.nextVisibleSlot(by: delta), ring.overflowID)
+            ring.setHovered(ring.overflowID)
+            XCTAssertEqual(ring.nextVisibleSlot(by: delta), ring.overflowID)
+        }
+    }
+
+    func testOverflowStartsOnAnExecutableActionWhenContentArrives() throws {
+        let text = PluginInfo(id: "text", name: "文本", symbol: "textformat", summary: "", accepts: [.text])
+        let action = catalog[1]
+        let ring = RingViewModel(layout: RingLayout(slots: [text.id, nil, action.id, nil]),
+                                 catalog: [text, action], installed: [text.id, action.id], content: nil,
+                                 hapticFeedback: {})
+        ring.freezePlacement(anchor: .zero, safeFrame: CGRect(x: 0, y: 0, width: 130, height: 120))
+        XCTAssertTrue(try XCTUnwrap(ring.placement).hasOverflow)
+        XCTAssertNil(ring.selectablePlugin(at: ring.overflowSelection))
+        ring.update(content: .empty)
+        XCTAssertEqual(ring.selectablePlugin(at: ring.overflowSelection)?.id, action.id)
+        ring.update(content: ContentClassifier.classify(.text("hello")))
+        XCTAssertEqual(ring.overflowSelection, 2, "内容更新后仍保留原来可用的选择")
+    }
+
+    func testOverflowArrowsSkipUnavailableRowsAndStopAtBothEnds() {
+        let ring = model(RingLayout(slots: [nil, "appearance-1", nil, "missing", "appearance-4", nil]))
+        XCTAssertEqual(ring.overflowSelection, 1)
+        ring.moveOverflowSelection(by: -1)
+        XCTAssertEqual(ring.overflowSelection, 1)
+        ring.moveOverflowSelection(by: 1)
+        XCTAssertEqual(ring.overflowSelection, 4)
+        ring.moveOverflowSelection(by: 1)
+        XCTAssertEqual(ring.overflowSelection, 4)
+        ring.moveOverflowSelection(by: -1)
+        XCTAssertEqual(ring.overflowSelection, 1)
+        let empty = model(RingLayout(slots: [nil, nil, nil, nil]))
+        empty.moveOverflowSelection(by: 1)
+        XCTAssertNil(empty.overflowSelection)
+    }
+
+    func testOverflowHoverMapsEveryButtonToItsCurrentActionAfterLoading() throws {
+        let ring = model(layout(), content: nil)
+        ring.freezePlacement(anchor: .zero, safeFrame: CGRect(x: 0, y: 0, width: 180, height: 160))
+        let placement = try XCTUnwrap(ring.placement)
+        XCTAssertTrue(placement.hasOverflow)
+        let ids = ring.visibleSlots.map(\.id)
+        XCTAssertEqual(ring.visibleIDs, ids)
+        XCTAssertTrue(ids.contains(ring.overflowID))
+        XCTAssertTrue(ring.visibleSlots.allSatisfy { $0.isOverflow || !$0.enabled })
+        ring.update(content: .empty)
+        for (position, id) in ids.enumerated() {
+            ring.updateHover(offset: ring.geometry.slotCenterOffset(position))
+            XCTAssertEqual(ring.hovered, id)
+            XCTAssertEqual(ring.displayIndex(for: id), position)
+            XCTAssertEqual(ring.visibleSlot(for: id).id, id)
+            XCTAssertTrue(ring.visibleSlot(for: id).enabled)
+            if id == ring.overflowID {
+                XCTAssertNil(ring.selectablePlugin(at: id))
+            } else {
+                XCTAssertEqual(ring.selectablePlugin(at: id)?.id, "appearance-\(id)")
+            }
+        }
+    }
+
     func testAliasChangesRingAndCenterWithoutRenamingTheExecutablePlugin() {
         let ring = model(layout(alias: "  我的功能  "), content: nil)
         XCTAssertEqual(ring.slots[0].displayName, "我的功能")

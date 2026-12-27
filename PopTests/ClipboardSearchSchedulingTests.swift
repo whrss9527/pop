@@ -31,6 +31,25 @@ final class ClipboardSearchSchedulingTests: XCTestCase {
         try? FileManager.default.removeItem(at: directory)
     }
 
+    func testPasteKeysConsumeRepeatsWithoutAccessingClipboard() throws {
+        // 只验证单项、多选和编号粘贴共用的按键分派，不创建剪贴板服务。
+        var pastes = [String]()
+        func handle(_ event: NSEvent) -> Bool {
+            PickerActivation.handle(event, onReturn: { pastes.append("selection") },
+                                     onShortcut: { pastes.append("row-\($0)") })
+        }
+        XCTAssertTrue(try handle(pickerKey(36, repeatKey: true)))
+        XCTAssertTrue(try handle(pickerKey(76, repeatKey: true)))
+        XCTAssertTrue(try handle(pickerKey(25, repeatKey: true, command: true, characters: "9")))
+        XCTAssertFalse(try handle(pickerKey(25, repeatKey: true, characters: "9")))
+        XCTAssertFalse(try handle(pickerKey(125, repeatKey: true)))
+        XCTAssertTrue(pastes.isEmpty)
+        XCTAssertTrue(try handle(pickerKey(36)))
+        XCTAssertTrue(try handle(pickerKey(76)))
+        XCTAssertTrue(try handle(pickerKey(25, command: true, characters: "9")))
+        XCTAssertEqual(pastes, ["selection", "selection", "row-8"])
+    }
+
     private func waitUntil(_ condition: () -> Bool) async throws {
         let deadline = ContinuousClock.now.advanced(by: .seconds(5))
         while !condition() {
