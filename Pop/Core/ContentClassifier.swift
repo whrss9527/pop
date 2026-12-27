@@ -177,10 +177,11 @@ enum ContentClassifier {
         return technical && english
     }
 
-    // 只对界面常见的短命令放宽英语排名，仍要求系统给出足够的英语置信度。
-    private static let interfaceVerbs: Set<String> = [
-        "cancel", "delete", "update", "reset", "send", "hide", "retry", "close", "save", "open", "copy",
-        "paste", "undo", "download", "share", "edit", "continue", "allow", "apply", "search", "print"
+    // 不同系统对孤立短词的语种和置信度差异很大（如 Apple → tr、send → nb）。
+    // 仅精确匹配常见英语单词和界面命令，不扫描短语或标识符中的子串。
+    private static let englishWords: Set<String> = [
+        "apple", "cancel", "delete", "update", "reset", "send", "hide", "retry", "close", "save", "open",
+        "copy", "paste", "undo", "download", "share", "edit", "continue", "allow", "apply", "search", "print"
     ]
 
     /// 只在系统无法翻译当前语言对时使用，提示用户确认，不更改识别结果。
@@ -206,6 +207,10 @@ enum ContentClassifier {
 
     private static func dominantLanguage(_ text: String, profile: ScriptProfile, lookup: LookupSelection?) -> String? {
         guard profile.hasLetters else { return nil }
+        let asciiWord = lookup.flatMap { $0.isWord && $0.term.utf8.allSatisfy({ $0 < 128 }) ? $0 : nil }
+        if let word = asciiWord, englishWords.contains(word.term.lowercased()) || word.isProductName
+            || technicalTerms.contains(word.term) || isEnglishCode(word) { return "en" }
+
         let recognizer = NLLanguageRecognizer()
         recognizer.processString(lookup?.term ?? String(text.prefix(2000)))
         let detected = recognizer.dominantLanguage?.rawValue
@@ -213,13 +218,7 @@ enum ContentClassifier {
             return detected?.hasPrefix("zh") == true ? detected : "zh-Hans"
         }
 
-        if detected != "en", let lookup, lookup.isWord, lookup.term.utf8.allSatisfy({ $0 < 128 }) {
-            if lookup.isProductName || technicalTerms.contains(lookup.term) || isEnglishCode(lookup) { return "en" }
-            if interfaceVerbs.contains(lookup.term.lowercased()) {
-                let scores = recognizer.languageHypotheses(withMaximum: 4)
-                if let english = scores[.english], let best = scores.values.max(),
-                   best < 0.5, english >= 0.1, english * 3 >= best { return "en" }
-            }
+        if detected != "en", let lookup = asciiWord {
             // 先看拆开的自然语言。HTTPServerError 连写时可能被识别成挪威语，
             // 但不要用 HTTP 覆盖明确的非英语语境。
             if lookup.isIdentifier, let expanded = lookup.expanded {
