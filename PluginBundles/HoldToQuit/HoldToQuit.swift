@@ -83,8 +83,7 @@ final class HoldToQuit: ObservableObject {
         }
     }
     private lazy var keyTap = QuitKeyTap(model: self)
-    /// 没有权限时每隔几秒看一次，给了就开始
-    private var permissionTimer: Timer?
+    private let permissionObserver: TapPermissionObserver
     /// 拦着的时候隔一会儿看看 tap 还管不管用（睡眠醒来、权限收回以后可能失效）
     private var healthTimer: Timer?
     private var wakeObserver: NSObjectProtocol?
@@ -104,11 +103,13 @@ final class HoldToQuit: ObservableObject {
 
     init(defaults: UserDefaults = .standard, isLive: Bool = true, clock: @escaping () -> Date = Date.init,
          isTrusted: @escaping () -> Bool = { Permissions.isAccessibilityTrusted },
+         permissionCenter: NotificationCenter? = nil,
          isInstalled: @escaping (String) -> Bool = { NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0) != nil }) {
         self.defaults = defaults
         self.isLive = isLive
         self.clock = clock
         self.isTrusted = isTrusted
+        permissionObserver = TapPermissionObserver(center: permissionCenter ?? (isLive ? .default : nil))
         self.isInstalled = isInstalled
         let saved = Self.savedSettings(defaults, isInstalled: isInstalled)
         isEnabled = saved.enabled
@@ -185,9 +186,8 @@ final class HoldToQuit: ObservableObject {
 
     /// 卸载插件包的时候
     func shutDown() {
+        permissionObserver.stop()
         stopTap()
-        permissionTimer?.invalidate()
-        permissionTimer = nil
         needsPermission = false
         tapFailed = false
         resetGuard()
@@ -216,35 +216,24 @@ final class HoldToQuit: ObservableObject {
             shutDown()
             return
         }
+        permissionObserver.observe { [weak self] in self?.update() }
         guard isTrusted() else {
             stopTap()
             needsPermission = true
             tapFailed = false
-            watchPermission()
+            resetGuard()
             return
         }
         needsPermission = false
-        permissionTimer?.invalidate()
-        permissionTimer = nil
         startTap()
-    }
-
-    private func watchPermission() {
-        guard isLive, permissionTimer == nil else { return }
-        let timer = Timer(timeInterval: 3, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated {
-                guard let self, self.isTrusted() else { return }
-                self.update()
-            }
-        }
-        RunLoop.main.add(timer, forMode: .common)
-        permissionTimer = timer
     }
 
     // MARK: - 按键
 
     /// 主线程上（QuitKeyTap 交过来的）：⌘Q 或者吞着的那个键按下、松开；返回 true 是吞掉
     func decide(isDown: Bool, keyCode: Int64, isRepeat: Bool, isQuitShortcut: Bool) -> Bool {
+        // 主线程收到排队的按键前可能已经撤销授权或停用插件。
+        guard isRunning else { return false }
         if isDown, keyCode == trackedKeyCode {
             if isRepeat {
                 return repeatKey()
@@ -410,7 +399,7 @@ final class HoldToQuit: ObservableObject {
         guard keyTap.start() else {
             // 有权限，但系统暂时没让建：每隔几秒再试
             tapFailed = true
-            watchPermission()
+            permissionObserver.retryTap()
             return
         }
         tapFailed = false
@@ -425,6 +414,7 @@ final class HoldToQuit: ObservableObject {
             let timer = Timer(timeInterval: 30, repeats: true) { [weak self] _ in
                 MainActor.assumeIsolated { self?.recoverIfNeeded() }
             }
+            timer.tolerance = 5
             RunLoop.main.add(timer, forMode: .common)
             healthTimer = timer
         }

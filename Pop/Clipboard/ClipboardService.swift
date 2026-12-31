@@ -55,14 +55,14 @@ final class ClipboardMonitor {
     private let epoch = ClipboardCollectionEpoch()
     private var settings = ClipboardSettings()
     private var timer: Timer?
+    var isPolling: Bool { timer?.isValid == true }
     private var isStarted = false
-    private var lastChangeCount: Int
-    /// 屏幕锁定、关掉或者切到别的用户时没有人在复制，放慢检查；收不到恢复的通知时也还在检查
-    private enum IdleReason { case screensAsleep, sessionInactive, screenLocked }
+    private var lastChangeCount = 0
+    /// 锁屏、关屏、切换用户、睡眠可能重叠，全部恢复后再检查。
+    private enum IdleReason { case screensAsleep, systemAsleep, sessionInactive, screenLocked }
     private var idleReasons = Set<IdleReason>()
     private var idleObservers: [(center: NotificationCenter, token: NSObjectProtocol)] = []
     private static let activeInterval: TimeInterval = 0.5
-    private static let idleInterval: TimeInterval = 5
     /// 正在后台读剪贴板：读完（去掉跟踪参数的链接写回去以后）再接着看
     private(set) var isReading = false
     /// 在这里读剪贴板的内容：别的 App 复制的大图、表格是要读的时候才现做的，要等那个 App 给；
@@ -73,7 +73,7 @@ final class ClipboardMonitor {
          pasteboardGuard: PasteboardGuard? = nil,
          sourceApp: (@MainActor () -> String?)? = nil,
          workQueue: DispatchQueue? = nil, pollsAutomatically: Bool = true,
-         reader: Reader? = nil) {
+         idleCenter: NotificationCenter? = nil, reader: Reader? = nil) {
         self.store = store
         self.pasteboard = pasteboard ?? .general
         self.pasteboardGuard = pasteboardGuard ?? .shared
@@ -81,7 +81,16 @@ final class ClipboardMonitor {
         self.workQueue = workQueue ?? Self.readQueue
         self.pollsAutomatically = pollsAutomatically
         self.reader = reader ?? { Self.read($0, recordImages: $1) }
-        lastChangeCount = self.pasteboard.changeCount
+        // 关闭记录时仍接收状态变化，锁屏期间重新启用也要等解锁。
+        if pollsAutomatically {
+            observeIdleState(workspace: idleCenter ?? NSWorkspace.shared.notificationCenter,
+                             distributed: idleCenter ?? DistributedNotificationCenter.default())
+        }
+    }
+
+    deinit {
+        timer?.invalidate()
+        for (center, token) in idleObservers { center.removeObserver(token) }
     }
 
     func apply(_ settings: ClipboardSettings) {
@@ -104,30 +113,25 @@ final class ClipboardMonitor {
         guard !isStarted else { return }
         isStarted = true
         epoch.advance()
-        // 不记录开启之前就在剪贴板里的内容
-        lastChangeCount = pasteboard.changeCount
-        guard pollsAutomatically else { return }
-        observeIdleState()
-        schedulePolling()
+        resumePolling()
     }
 
-    private func schedulePolling() {
-        timer?.invalidate()
-        let interval = idleReasons.isEmpty ? Self.activeInterval : Self.idleInterval
-        let timer = Timer(timeInterval: interval, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated {
-                self?.poll()
-            }
+    private func resumePolling() {
+        guard isStarted, idleReasons.isEmpty else { return }
+        // 只记录随后新复制的内容；锁屏、睡眠期间留下的内容也不清理链接。
+        lastChangeCount = pasteboard.changeCount
+        guard pollsAutomatically else { return }
+        let timer = Timer(timeInterval: Self.activeInterval, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.poll() }
         }
-        timer.tolerance = interval * 0.6
+        timer.tolerance = 0.3
         RunLoop.main.add(timer, forMode: .common)
         self.timer = timer
     }
 
-    private func observeIdleState() {
-        guard idleObservers.isEmpty else { return }
-        let workspace = NSWorkspace.shared.notificationCenter
-        let distributed = DistributedNotificationCenter.default()
+    private func observeIdleState(workspace: NotificationCenter, distributed: NotificationCenter) {
+        observeIdle(workspace, NSWorkspace.willSleepNotification, reason: .systemAsleep, idle: true)
+        observeIdle(workspace, NSWorkspace.didWakeNotification, reason: .systemAsleep, idle: false)
         observeIdle(workspace, NSWorkspace.screensDidSleepNotification, reason: .screensAsleep, idle: true)
         observeIdle(workspace, NSWorkspace.screensDidWakeNotification, reason: .screensAsleep, idle: false)
         observeIdle(workspace, NSWorkspace.sessionDidResignActiveNotification, reason: .sessionInactive, idle: true)
@@ -152,22 +156,28 @@ final class ClipboardMonitor {
         } else {
             idleReasons.remove(reason)
         }
-        guard wasIdle != !idleReasons.isEmpty, isStarted, timer != nil else { return }
-        schedulePolling()
+        guard wasIdle != !idleReasons.isEmpty, isStarted else { return }
         if idleReasons.isEmpty {
-            poll()
+            resumePolling()
+        } else {
+            suspendPolling()
         }
     }
 
     private func stop() {
         isStarted = false
+        suspendPolling()
+    }
+
+    private func suspendPolling() {
+        // 让暂停前已经排队的读取、链接清理和历史写入一并失效。
         epoch.advance()
         timer?.invalidate()
         timer = nil
     }
 
     func poll() {
-        guard isStarted, settings.enabled || settings.cleanLinks else { return }
+        guard isStarted, idleReasons.isEmpty, settings.enabled || settings.cleanLinks else { return }
         let pasteboard = self.pasteboard
         let changeCount = pasteboard.changeCount
         guard changeCount != lastChangeCount else { return }
@@ -215,6 +225,7 @@ final class ClipboardMonitor {
                       pasteboardGuard.verdict(for: changeCount) == .record,
                       !(pasteboard.types ?? []).contains(where: { Self.ignoredTypes.contains($0) }) else { return }
                 if let cleaned {
+                    guard epoch.isCurrent(token) else { return }
                     pasteboardGuard.begin()
                     let ownCount = pasteboard.clearContents()
                     defer { pasteboardGuard.end(changeCount: ownCount) }

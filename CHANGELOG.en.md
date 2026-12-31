@@ -2,6 +2,10 @@
 
 English notes start with 0.74.0. Earlier versions are only in [CHANGELOG.md](CHANGELOG.md) (Chinese).
 
+## Unreleased
+
+- Pop pauses clipboard checks when the screen locks or sleeps, the user switches, or the Mac sleeps. Only new copies are processed after you return. Hold to Quit and Mouse Wheel now share Pop’s permission monitor and no longer poll for Accessibility permission separately.
+
 ## 0.75.0 (2026-12-27)
 
 - Switch between translation and dictionary with ⌘D. Browse local definitions by part of speech, sense and example. Looking up a word directly leaves translation engines idle.

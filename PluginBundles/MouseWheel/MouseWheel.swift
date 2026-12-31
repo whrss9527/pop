@@ -28,16 +28,18 @@ final class MouseWheel: ObservableObject {
     private let isLive: Bool
     private let isTrusted: () -> Bool
     private let wheelTap = WheelTap()
-    /// 没有权限（或者没拦成）时每隔几秒看一次，给了就开始
-    private var permissionTimer: Timer?
+    private let permissionObserver: TapPermissionObserver
     /// 拦着的时候隔一会儿看看 tap 还管不管用（睡眠醒来、权限收回以后可能失效）
     private var healthTimer: Timer?
     private var wakeObserver: NSObjectProtocol?
 
-    init(defaults: UserDefaults = .standard, isLive: Bool = true, isTrusted: @escaping () -> Bool = { Permissions.isAccessibilityTrusted }) {
+    init(defaults: UserDefaults = .standard, isLive: Bool = true,
+         isTrusted: @escaping () -> Bool = { Permissions.isAccessibilityTrusted },
+         permissionCenter: NotificationCenter? = nil) {
         self.defaults = defaults
         self.isLive = isLive
         self.isTrusted = isTrusted
+        permissionObserver = TapPermissionObserver(center: permissionCenter ?? (isLive ? .default : nil))
         options = Self.savedOptions(defaults)
     }
 
@@ -76,9 +78,8 @@ final class MouseWheel: ObservableObject {
 
     /// 卸载插件包的时候
     func shutDown() {
+        permissionObserver.stop()
         stopTap()
-        permissionTimer?.invalidate()
-        permissionTimer = nil
         needsPermission = false
         tapFailed = false
     }
@@ -96,35 +97,21 @@ final class MouseWheel: ObservableObject {
             shutDown()
             return
         }
+        permissionObserver.observe { [weak self] in self?.update() }
         guard isTrusted() else {
             stopTap()
             needsPermission = true
             tapFailed = false
-            watchPermission()
             return
         }
         needsPermission = false
         wheelTap.options = options
         guard startTap() else {
             tapFailed = true
-            watchPermission()
+            permissionObserver.retryTap()
             return
         }
         tapFailed = false
-        permissionTimer?.invalidate()
-        permissionTimer = nil
-    }
-
-    private func watchPermission() {
-        guard isLive, permissionTimer == nil else { return }
-        let timer = Timer(timeInterval: 3, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated {
-                guard let self, self.isTrusted() else { return }
-                self.update()
-            }
-        }
-        RunLoop.main.add(timer, forMode: .common)
-        permissionTimer = timer
     }
 
     // MARK: - 拦滚动事件
@@ -141,6 +128,7 @@ final class MouseWheel: ObservableObject {
             let timer = Timer(timeInterval: 30, repeats: true) { [weak self] _ in
                 MainActor.assumeIsolated { self?.recoverIfNeeded() }
             }
+            timer.tolerance = 5
             RunLoop.main.add(timer, forMode: .common)
             healthTimer = timer
         }

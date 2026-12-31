@@ -14,7 +14,7 @@ configFiles:
 settings:
   base:
     SWIFT_VERSION: "5.0"
-    MARKETING_VERSION: "0.75.0"
+    MARKETING_VERSION: "0.75.1"
     CURRENT_PROJECT_VERSION: "1"
     CODE_SIGN_STYLE: Automatic
     DEAD_CODE_STRIPPING: YES
@@ -1062,7 +1062,7 @@ targets:
 
   PopMouseWheel:
     templates: [PopPlugin]
-    sources: [PluginBundles/MouseWheel]
+    sources: [PluginBundles/MouseWheel, PluginBundles/TapPermissionObserver.swift]
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: io.github.whrss9527.pop.plugin.mouseWheel
@@ -1071,7 +1071,7 @@ targets:
 
   PopHoldToQuit:
     templates: [PopPlugin]
-    sources: [PluginBundles/HoldToQuit]
+    sources: [PluginBundles/HoldToQuit, PluginBundles/TapPermissionObserver.swift]
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: io.github.whrss9527.pop.plugin.holdToQuit
@@ -1111,6 +1111,7 @@ targets:
       - path: PluginBundles/Teleprompter
       - path: PluginBundles/SleepTimer
         excludes: ["*.lproj", "*.lproj/**", plugin.json]
+      - path: PluginBundles/TapPermissionObserver.swift
       - path: PluginBundles/HoldToQuit
       - path: PluginBundles/MouseWheel
       - path: PluginBundles/WindowPiP

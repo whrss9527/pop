@@ -45,13 +45,26 @@ enum Permissions {
 /// 系统授权列表变化、Pop 被激活和电脑唤醒时补查，空闲时不再每秒唤醒一次。
 @MainActor
 final class PermissionMonitor: ObservableObject {
-    @Published private(set) var isTrusted = Permissions.isAccessibilityTrusted
+    @Published private(set) var isTrusted: Bool
     /// 鼠标拦截是否已经生效。偶尔刚授权时拦截还建立不起来，需要重启 Pop。
     @Published var isTriggerRunning = false
+    private let readTrust: () -> Bool
+    private let center: NotificationCenter
+    private var lastReportedTrust: Bool?
     private var timer: Timer?
     private var observers: [(center: NotificationCenter, token: NSObjectProtocol)] = []
 
     private static let untrustedInterval: TimeInterval = 2
+
+    convenience init() {
+        self.init(readTrust: { Permissions.isAccessibilityTrusted }, center: .default)
+    }
+
+    init(readTrust: @escaping () -> Bool, center: NotificationCenter) {
+        self.readTrust = readTrust
+        self.center = center
+        isTrusted = readTrust()
+    }
 
     func start() {
         guard observers.isEmpty else { return }
@@ -69,7 +82,7 @@ final class PermissionMonitor: ObservableObject {
     }
 
     func refresh() {
-        let trusted = Permissions.isAccessibilityTrusted
+        let trusted = readTrust()
         if trusted != isTrusted {
             isTrusted = trusted
         }
@@ -83,6 +96,11 @@ final class PermissionMonitor: ObservableObject {
             timer.tolerance = 0.5
             RunLoop.main.add(timer, forMode: .common)
             self.timer = timer
+        }
+        // 插件可能先于监控器装载，首次检查也同步一次。后续只在变化时通知。
+        if lastReportedTrust != trusted {
+            lastReportedTrust = trusted
+            center.post(name: Notification.Name("io.github.whrss9527.pop.accessibilityTrustDidChange"), object: nil)
         }
     }
 

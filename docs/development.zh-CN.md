@@ -40,6 +40,29 @@ make clean
 
 **沙盒验证包**（为上 Mac App Store 做准备，App Store 要求开 App Sandbox）：`POP_SANDBOX=1 scripts/build-app.sh 99.0.0 build/sandbox` 构建开了沙盒的 Pop2（`Pop/Resources/Pop-Sandbox.entitlements`）：名字、进程名和 Bundle ID（`io.github.whrss9527.pop2`）都和 Pop 分开，可以和装着的 Pop 同时存在、分开授权。推到 `claude/app-store*` 分支或手动运行 `.github/workflows/sandbox-check.yml`，会在 runner 上确认它跑在沙盒里、列出启动时被沙盒拦下的操作，并上传 `Pop2` 压缩包，下载到自己的 Mac 上试需要辅助功能的功能。
 
+### 空闲唤醒次数（真机）
+
+同一台 Mac、同一电源模式，分别运行基线和待测提交的 Release 包，每轮只开一个 Pop。安装对应版本的「长按 ⌘Q 退出」和「鼠标滚轮」，开启前者和滚轮反向，打开剪贴板历史。确认辅助功能授权状态，等插件加载和启动任务结束，关掉设置窗口。
+
+每版分别测已授权亮屏、已授权锁屏、未授权亮屏，每轮 10 分钟。亮屏时防止显示器自动休眠，锁屏时仅阻止整机睡眠。可在终端按下面步骤采集，锁屏那轮将 `mode` 改为 `locked`，在 15 秒内按 ⌃⌘Q。未授权亮屏那轮改为 `denied`。
+
+```bash
+mode=active
+mkdir -p build
+log="build/wakeups-$(git rev-parse --short HEAD)-${mode}.txt"
+pgrep -x Pop
+sudo -v
+sleep 15
+flags=-di
+if [ "$mode" = locked ]; then flags=-i; fi
+caffeinate "$flags" sudo -n /usr/bin/powermetrics --samplers tasks -i 600000 -n 1 > "$log"
+pgrep -x Pop
+```
+
+确认前后 PID 一致，按 PID 读取 Pop 进程的唤醒列，记录原始列名、单位和实际采样时长。若为每秒速率，乘以实际秒数并注明估算；若系统版本未提供进程唤醒计数，用 Instruments 的 System Trace 录制同样的 10 分钟，按 PID 筛选并统计线程唤醒事件。不要用整机唤醒数替代 Pop 进程数据。PR 写明系统、机型、两版提交、权限、屏幕状态和各轮结果。原始日志含其他进程信息，分享前先裁剪。
+
+另外手动核对授权撤回后两个插件停止拦截，重新授权后恢复；锁屏、睡眠或切换用户后再回来，只有随后新复制的内容进入历史。计时器配置和单元测试无法代替真机测量。
+
 ### 界面语言
 
 Pop 的开发语言是简体中文，界面文字直接用中文原文作 key；英文翻译在 `Pop/Resources/en.lproj/Localizable.strings`（授权提示在 `InfoPlist.strings`）。系统语言是英文时显示英文界面，是中文时显示中文。

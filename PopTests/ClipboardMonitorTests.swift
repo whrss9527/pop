@@ -33,13 +33,13 @@ private final class ClipboardMonitorFixture {
     var settings = ClipboardSettings()
     var records = 0
 
-    init(reader: ClipboardMonitor.Reader? = nil) {
+    init(idleCenter: NotificationCenter? = nil, reader: ClipboardMonitor.Reader? = nil) {
         directory = FileManager.default.temporaryDirectory.appending(path: "pop-monitor-\(UUID())")
         board = NSPasteboard(name: .init("pop-monitor-\(UUID())"))
         store = ClipboardStore(directory: directory)
         monitor = ClipboardMonitor(store: store, pasteboard: board, pasteboardGuard: guardState,
                                    sourceApp: { "org.example.clipboard-fixture" }, workQueue: queue,
-                                   pollsAutomatically: false, reader: reader)
+                                   pollsAutomatically: idleCenter != nil, idleCenter: idleCenter, reader: reader)
         settings.searchImageText = false
         monitor.onRecord = { [weak self] in self?.records += 1 }
     }
@@ -70,6 +70,91 @@ private final class ClipboardMonitorFixture {
 }
 
 final class ClipboardMonitorTests: XCTestCase {
+    @MainActor
+    func testPollingWaitsForAllIdleReasonsAndSkipsCopiesWhileLocked() async throws {
+        let center = NotificationCenter()
+        let f = ClipboardMonitorFixture(idleCenter: center)
+        defer { f.close() }
+        f.start(cleanLinks: true)
+        XCTAssertTrue(f.monitor.isPolling)
+        let lock = Notification.Name("com.apple.screenIsLocked")
+        let unlock = Notification.Name("com.apple.screenIsUnlocked")
+        center.post(name: lock, object: nil)
+        XCTAssertFalse(f.monitor.isPolling)
+        center.post(name: lock, object: nil)
+        center.post(name: NSWorkspace.screensDidSleepNotification, object: nil)
+        center.post(name: NSWorkspace.sessionDidResignActiveNotification, object: nil)
+        center.post(name: NSWorkspace.willSleepNotification, object: nil)
+        let privateLink = "https://example.com/path?utm_source=locked"
+        f.copy(privateLink)
+        f.monitor.poll()
+        XCTAssertFalse(f.monitor.isReading)
+        center.post(name: NSWorkspace.didWakeNotification, object: nil)
+        center.post(name: NSWorkspace.screensDidWakeNotification, object: nil)
+        center.post(name: unlock, object: nil)
+        XCTAssertFalse(f.monitor.isPolling)
+        center.post(name: NSWorkspace.sessionDidBecomeActiveNotification, object: nil)
+        XCTAssertTrue(f.monitor.isPolling)
+        f.monitor.poll()
+        XCTAssertFalse(f.monitor.isReading)
+        XCTAssertEqual(f.board.string(forType: .string), privateLink)
+        XCTAssertTrue(f.store.items().isEmpty)
+        f.copy("after unlock")
+        center.post(name: unlock, object: nil)
+        f.monitor.poll()
+        try await f.finish()
+        XCTAssertEqual(f.store.items().map(\.text), ["after unlock"])
+        XCTAssertEqual(f.records, 1)
+    }
+
+    @MainActor
+    func testSleepInvalidatesPendingReadEvenAfterWake() async throws {
+        let link = "https://example.com/path?utm_source=before"
+        let held = HeldClipboardRead(.text(link))
+        let center = NotificationCenter()
+        let f = ClipboardMonitorFixture(idleCenter: center, reader: { held.read($0, $1) })
+        defer { f.close(); held.release() }
+        f.start(cleanLinks: true)
+        f.copy(link)
+        f.monitor.poll()
+        let started = await XCTWaiter.fulfillment(of: [held.started], timeout: 3)
+        XCTAssertEqual(started, .completed)
+        center.post(name: NSWorkspace.willSleepNotification, object: nil)
+        XCTAssertFalse(f.monitor.isPolling)
+        center.post(name: NSWorkspace.didWakeNotification, object: nil)
+        XCTAssertTrue(f.monitor.isPolling)
+        held.release()
+        try await f.finish()
+        f.monitor.poll()
+        XCTAssertEqual(held.count, 1)
+        XCTAssertEqual(f.board.string(forType: .string), link)
+        XCTAssertTrue(f.store.items().isEmpty)
+        XCTAssertEqual(f.records, 0)
+    }
+
+    @MainActor
+    func testCleanerOnlyObeysLockAndDisabledMonitorStaysStopped() async throws {
+        let center = NotificationCenter()
+        let f = ClipboardMonitorFixture(idleCenter: center)
+        defer { f.close() }
+        center.post(name: .init("com.apple.screenIsLocked"), object: nil)
+        f.settings.enabled = false
+        f.start(cleanLinks: true)
+        XCTAssertFalse(f.monitor.isPolling)
+        center.post(name: .init("com.apple.screenIsUnlocked"), object: nil)
+        XCTAssertTrue(f.monitor.isPolling)
+        f.copy("https://example.com/path?utm_source=after")
+        f.monitor.poll()
+        try await f.finish()
+        XCTAssertEqual(f.board.string(forType: .string), "https://example.com/path")
+        XCTAssertTrue(f.store.items().isEmpty)
+        center.post(name: NSWorkspace.screensDidSleepNotification, object: nil)
+        XCTAssertFalse(f.monitor.isPolling)
+        f.start(cleanLinks: false)
+        center.post(name: NSWorkspace.screensDidWakeNotification, object: nil)
+        XCTAssertFalse(f.monitor.isPolling)
+    }
+
     @MainActor
     func testNewCopySurvivesAnOlderReadAndIsRecordedNormally() async throws {
         let first = "https://example.com/path?utm_source=fixture"
