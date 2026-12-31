@@ -65,6 +65,7 @@ if ! xcodebuild build \
   -configuration Release \
   -destination 'generic/platform=macOS' \
   -derivedDataPath "$OUT/DerivedData" \
+  -disableAutomaticPackageResolution \
   -clonedSourcePackagesDirPath "$OUT/SourcePackages" \
   MARKETING_VERSION="$VERSION" \
   CURRENT_PROJECT_VERSION="$BUILD_NUMBER" \

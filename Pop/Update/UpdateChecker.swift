@@ -1,4 +1,5 @@
 import Foundation
+import FritCore
 
 /// GitHub 上的一个发布版本，以及一键更新需要的附件。
 struct ReleaseInfo: Equatable {
@@ -175,43 +176,11 @@ enum UpdateChecker {
     static func newest(_ releases: [ReleaseInfo], includePrereleases: Bool) -> ReleaseInfo? {
         var best: ReleaseInfo?
         for release in releases where includePrereleases || !release.isPrerelease {
-            if let current = best, !isNewer(release.version, than: current.version) { continue }
+            // 如果把 latest 等无法解析的标签当作第一名，后面的正常版本也无法胜出。
+            guard AppVersion(release.version) != nil else { continue }
+            if let current = best, !AppVersion.isNewer(release.version, than: current.version) { continue }
             best = release
         }
         return best
-    }
-
-    /// first 比 second 新时返回 true。数字逐段比较；带 -beta 之类后缀的比同号的正式版旧。
-    static func isNewer(_ first: String, than second: String) -> Bool {
-        let a = components(first)
-        let b = components(second)
-        for index in 0..<max(a.numbers.count, b.numbers.count) {
-            let x = index < a.numbers.count ? a.numbers[index] : 0
-            let y = index < b.numbers.count ? b.numbers[index] : 0
-            if x != y { return x > y }
-        }
-        if a.prerelease.isEmpty || b.prerelease.isEmpty {
-            return a.prerelease.isEmpty && !b.prerelease.isEmpty
-        }
-        for (x, y) in zip(a.prerelease, b.prerelease) where x != y {
-            switch (Int(x), Int(y)) {
-            case (let lhs?, let rhs?): return lhs > rhs
-            case (_?, nil): return false
-            case (nil, _?): return true
-            case (nil, nil): return x > y
-            }
-        }
-        return a.prerelease.count > b.prerelease.count
-    }
-
-    private static func components(_ version: String) -> (numbers: [Int], prerelease: [String]) {
-        var text = version.trimmingCharacters(in: .whitespaces)
-        if text.hasPrefix("v") || text.hasPrefix("V") {
-            text.removeFirst()
-        }
-        text = String(text.split(separator: "+", maxSplits: 1).first ?? "")
-        let parts = text.split(separator: "-", maxSplits: 1)
-        let numbers = (parts.first ?? "").split(separator: ".").map { Int($0) ?? 0 }
-        return (numbers, parts.count > 1 ? parts[1].split(separator: ".").map(String.init) : [])
     }
 }

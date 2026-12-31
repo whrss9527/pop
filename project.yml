@@ -6,6 +6,15 @@ options:
   developmentLanguage: zh-Hans
   createIntermediateGroups: true
   groupSortPosition: top
+  # 生成的 Xcode 工程不入库，每次都从仓库根目录恢复锁文件。
+  postGenCommand: |
+    pins="Pop.xcodeproj/project.xcworkspace/xcshareddata/swiftpm"
+    mkdir -p "$pins" && cp Package.resolved "$pins/"
+
+packages:
+  Frit:
+    url: https://github.com/whrss9527/Frit
+    exactVersion: "0.1.0"
 
 configFiles:
   Debug: Config/Project.xcconfig
@@ -14,7 +23,7 @@ configFiles:
 settings:
   base:
     SWIFT_VERSION: "5.0"
-    MARKETING_VERSION: "0.75.0"
+    MARKETING_VERSION: "0.75.1"
     CURRENT_PROJECT_VERSION: "1"
     CODE_SIGN_STYLE: Automatic
     DEAD_CODE_STRIPPING: YES
@@ -46,6 +55,9 @@ targets:
   PopUIFixture:
     type: application
     platform: macOS
+    dependencies:
+      - package: Frit
+        product: FritCore
     sources:
       - path: Pop
         excludes: [App/PopMain.swift, Resources/Info.plist, "Resources/*.entitlements"]
@@ -63,6 +75,9 @@ targets:
   PopTranslationLab:
     type: application
     platform: macOS
+    dependencies:
+      - package: Frit
+        product: FritCore
     sources:
       - path: Pop
         excludes: [App/PopMain.swift, App/PopIntents.swift, Resources/Info.plist, "Resources/*.entitlements"]
@@ -79,6 +94,9 @@ targets:
   Pop:
     type: application
     platform: macOS
+    dependencies:
+      - package: Frit
+        product: FritCore
     configFiles:
       Debug: Config/Pop.xcconfig
       Release: Config/Pop.xcconfig

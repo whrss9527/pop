@@ -9,10 +9,10 @@ open: project
 	open Pop.xcodeproj
 
 build: project
-	xcodebuild -project Pop.xcodeproj -scheme Pop -configuration Debug -clonedSourcePackagesDirPath build/SourcePackages build
+	xcodebuild -disableAutomaticPackageResolution -project Pop.xcodeproj -scheme Pop -configuration Debug -clonedSourcePackagesDirPath build/SourcePackages build
 
 test: project
-	xcodebuild -project Pop.xcodeproj -scheme Pop -destination 'platform=macOS' -clonedSourcePackagesDirPath build/SourcePackages CODE_SIGNING_ALLOWED=NO test
+	xcodebuild -disableAutomaticPackageResolution -project Pop.xcodeproj -scheme Pop -destination 'platform=macOS' -clonedSourcePackagesDirPath build/SourcePackages CODE_SIGNING_ALLOWED=NO test
 
 # 在本机构建 Release 版 Pop.app（默认本地签名；设置 CODESIGN_IDENTITY 时用证书签名）
 # 用法：make app VERSION=0.3.0

@@ -44,7 +44,9 @@ jobs:
         run: brew install xcodegen
 
       - name: Generate Xcode project
-        run: xcodegen generate
+        run: |
+          xcodegen generate
+          cmp Package.resolved Pop.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved
 
       - name: Build and test
         run: |
@@ -53,6 +55,7 @@ jobs:
             -project Pop.xcodeproj \
             -scheme Pop \
             -destination 'platform=macOS' \
+            -disableAutomaticPackageResolution \
             -clonedSourcePackagesDirPath .build/SourcePackages \
             CODE_SIGNING_ALLOWED=NO \
             > build.log 2>&1
@@ -64,6 +67,9 @@ jobs:
           echo "---- tail of build.log ----"
           tail -80 build.log
           exit $status
+
+      - name: Test the pinned Frit version comparator
+        run: swift test --package-path .build/SourcePackages/checkouts/Frit --scratch-path "$RUNNER_TEMP/frit-tests" --filter AppVersionTests
 
       # 编译时抽出来的界面文字（.stringsdata）和 en.lproj 对一遍：带中文的每一条都要有英文翻译，
       # 两种语言的 key 和占位符一致。缺的 key 会按 .strings 的格式列在日志里

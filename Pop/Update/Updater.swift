@@ -1,5 +1,6 @@
 import AppKit
 import Combine
+import FritCore
 import os
 
 /// 一键更新：定期检查 GitHub Releases，有新版本时提醒；用户点「更新」后下载、校验、替换 Pop.app 并重新启动。
@@ -160,7 +161,7 @@ final class Updater: ObservableObject {
             lastChecked = now
             defaults.set(now, forKey: Self.lastCheckedKey)
             let current = UpdateChecker.currentVersion
-            guard let latest, UpdateChecker.isNewer(latest.version, than: current) else {
+            guard let latest, AppVersion.isNewer(latest.version, than: current) else {
                 UpdateLog.info("当前 \(current) 已是最新")
                 phase = .upToDate
                 return nil

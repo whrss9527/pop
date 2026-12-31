@@ -12,6 +12,8 @@ cp Config/Local.xcconfig.example Config/Local.xcconfig   # 填上你的 DEVELOPM
 make open                                                # 生成 Pop.xcodeproj 并用 Xcode 打开
 ```
 
+首次构建会下载 Frit。版本固定在 `project.yml`，XcodeGen 会把根目录的 `Package.resolved` 复制到生成的工程。升级依赖时，修改 `exactVersion` 并重新生成工程，在 Xcode 中解析依赖，再把 `Pop.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved` 复制回根目录一并提交。
+
 在 Xcode 里运行后：
 
 1. 按提示在「系统设置 → 隐私与安全性 → 辅助功能」里打开 Pop；

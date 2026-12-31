@@ -130,20 +130,43 @@ final class UpdateCheckerTests: XCTestCase {
         XCTAssertEqual(changes.first?.notes, "- 还没发布")
     }
 
-    func testVersionComparison() {
-        XCTAssertTrue(UpdateChecker.isNewer("0.3.0", than: "0.2.9"))
-        XCTAssertTrue(UpdateChecker.isNewer("0.69.0-beta.10", than: "0.69.0-beta.2"))
-        XCTAssertFalse(UpdateChecker.isNewer("0.69.0-beta.2", than: "0.69.0-beta.10"))
-        XCTAssertTrue(UpdateChecker.isNewer("0.69.0-rc.1", than: "0.69.0-beta.100"))
-        XCTAssertFalse(UpdateChecker.isNewer("0.69.0-beta.1+build.2", than: "0.69.0-beta.1+build.1"))
-        XCTAssertTrue(UpdateChecker.isNewer("0.10.0", than: "0.9.0"))
-        XCTAssertTrue(UpdateChecker.isNewer("v1.0", than: "0.9.9"))
-        XCTAssertTrue(UpdateChecker.isNewer("1.0.0", than: "1.0.0-beta"))
-        XCTAssertTrue(UpdateChecker.isNewer("9.9.9", than: "0.0.0-ci"))
-        XCTAssertFalse(UpdateChecker.isNewer("1.0.0-beta", than: "1.0.0"))
-        XCTAssertFalse(UpdateChecker.isNewer("0.2.0", than: "0.2.0"))
-        XCTAssertFalse(UpdateChecker.isNewer("0.2", than: "0.2.0"))
-        XCTAssertFalse(UpdateChecker.isNewer("0.1.9", than: "0.2.0"))
+    func testNewestSkipsInvalidTagsRegardlessOfTheirPosition() throws {
+        let list = try XCTUnwrap(UpdateChecker.parseReleases(data([
+            release("latest"), release("v0.74.0"), release("v9..9"),
+            release("v0.75.0-beta.2", prerelease: true), release("v1.0-"),
+        ])))
+        XCTAssertEqual(UpdateChecker.newest(list, includePrereleases: false)?.tag, "v0.74.0")
+        XCTAssertEqual(UpdateChecker.newest(list, includePrereleases: true)?.tag, "v0.75.0-beta.2")
+        XCTAssertNil(UpdateChecker.newest([list[0]], includePrereleases: true))
+    }
+
+    // 比较规则由 FritCore 的 AppVersionTests 验证。这里用真实的发布解析和附件选择，
+    // 确保 Pop 挑对更新包，版本相同时也不把已选的附件换掉。
+    func testNewestSelectsTheExpectedArchive() throws {
+        let cases: [(String, String, Bool)] = [
+            ("0.3.0", "0.2.9", true),
+            ("0.69.0-beta.10", "0.69.0-beta.2", true),
+            ("0.69.0-beta.2", "0.69.0-beta.10", false),
+            ("0.69.0-rc.1", "0.69.0-beta.100", true),
+            ("0.69.0-beta.1+build.2", "0.69.0-beta.1+build.1", false),
+            ("0.10.0", "0.9.0", true),
+            ("v1.0", "0.9.9", true),
+            ("1.0.0", "1.0.0-beta", true),
+            ("9.9.9", "0.0.0-ci", true),
+            ("1.0.0-beta", "1.0.0", false),
+            ("0.2.0", "0.2.0", false),
+            ("0.2", "0.2.0", false),
+            ("0.1.9", "0.2.0", false),
+        ]
+        for (candidate, current, newer) in cases {
+            let releases = try XCTUnwrap(UpdateChecker.parseReleases(data([
+                release(current, prerelease: current.contains("-"), assets: ["Pop-current.zip"]),
+                release(candidate, prerelease: candidate.contains("-"), assets: ["Pop-candidate.zip"]),
+            ])))
+            let selected = UpdateChecker.newest(releases, includePrereleases: true)
+            XCTAssertEqual(selected?.archiveName, newer ? "Pop-candidate.zip" : "Pop-current.zip",
+                           "\(candidate) / \(current)")
+        }
     }
 }
 

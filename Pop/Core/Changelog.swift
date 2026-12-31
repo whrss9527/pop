@@ -1,4 +1,5 @@
 import Foundation
+import FritCore
 
 /// App 里带着的更新记录（仓库根目录的 CHANGELOG.md 和 CHANGELOG.en.md）：更新后第一次启动告诉用户这一版新增了什么，「更新」页里也能看。
 /// 英文界面用英文的记录，还没有英文的版本（0.74.0 以前）用中文的。
@@ -52,7 +53,9 @@ enum Changelog {
 
     /// 比 previous 新、不比 current 新的几版，新的在前（和文件里的顺序一样）
     static func releases(_ all: [Release], after previous: String, upTo current: String) -> [Release] {
-        all.filter { UpdateChecker.isNewer($0.version, than: previous) && !UpdateChecker.isNewer($0.version, than: current) }
+        // isNewer 的任一参数无效时返回 false，不能对无效的上界取反。
+        guard AppVersion(current) != nil else { return [] }
+        return all.filter { AppVersion.isNewer($0.version, than: previous) && !AppVersion.isNewer($0.version, than: current) }
     }
 
     /// 这几版新增的功能：「### 新增」下面每一条开头加粗的名字，不重复
@@ -93,11 +96,11 @@ enum Changelog {
     static func whatsNew(current: String, releases all: [Release], defaults: UserDefaults = .standard) -> String? {
         let previous = defaults.string(forKey: lastVersionKey)
         defaults.set(current, forKey: lastVersionKey)
-        guard let previous, UpdateChecker.isNewer(current, than: previous) else { return nil }
+        guard let previous, AppVersion.isNewer(current, than: previous) else { return nil }
         let baseline = defaults.string(forKey: updatedFromKey)
         // 同一天连着升级，说明从第一次升级前算起，即使没有再发通知也能看到全部改动。
         let from = UpdateNotificationGate.alreadySentToday(defaults: defaults)
-            ? baseline.map { UpdateChecker.isNewer(previous, than: $0) ? $0 : previous } ?? previous
+            ? baseline.map { AppVersion.isNewer(previous, than: $0) ? $0 : previous } ?? previous
             : previous
         defaults.set(from, forKey: updatedFromKey)
         return summary(releases(all, after: from, upTo: current))

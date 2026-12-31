@@ -12,6 +12,8 @@ cp Config/Local.xcconfig.example Config/Local.xcconfig   # fill in your DEVELOPM
 make open                                                # generate Pop.xcodeproj and open it in Xcode
 ```
 
+The first build downloads Frit. XcodeGen copies the root `Package.resolved` into the generated project. To upgrade Frit, change `exactVersion` in `project.yml`, regenerate the project, resolve packages in Xcode, then copy `Pop.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved` back to the repository root. Commit both files together.
+
 After running from Xcode:
 
 1. Turn on Pop in System Settings → Privacy & Security → Accessibility when prompted.

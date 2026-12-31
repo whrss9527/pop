@@ -66,6 +66,12 @@ final class ChangelogTests: XCTestCase {
         XCTAssertNil(Changelog.heading("## 1.0.0")?.date)
     }
 
+    func testInvalidVersionsDoNotExtendTheChangelogRange() {
+        let releases = Changelog.parse(sample)
+        XCTAssertTrue(Changelog.releases(releases, after: "latest", upTo: "0.30.0").isEmpty)
+        XCTAssertTrue(Changelog.releases(releases, after: "0.29.0", upTo: "latest").isEmpty)
+    }
+
     func testHighlightsAndSummary() {
         let releases = Changelog.parse(sample)
         XCTAssertEqual(Changelog.releases(releases, after: "0.29.0", upTo: "0.30.0").map(\.version), ["0.30.0", "0.29.1"])
