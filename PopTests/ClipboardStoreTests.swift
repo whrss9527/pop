@@ -45,7 +45,8 @@ final class ClipboardStoreTests: XCTestCase {
 
     func testDeletedTextDoesNotStayInTheDatabaseFiles() throws {
         let store = ClipboardStore(directory: directory)
-        let marker = "pop-secret-\(UUID().uuidString)"
+        let trigram = "🔦🎺🧪"
+        let marker = "\(trigram)-pop-secret-\(UUID().uuidString)"
         let id = try XCTUnwrap(store.add(text(marker)))
         _ = try XCTUnwrap(store.add(text("留下来的")))
         store.delete(id: id)
@@ -55,6 +56,7 @@ final class ClipboardStoreTests: XCTestCase {
         for file in files {
             let data = try Data(contentsOf: file)
             XCTAssertNil(data.range(of: Data(marker.utf8)), file.lastPathComponent)
+            XCTAssertNil(data.range(of: Data(trigram.utf8)), file.lastPathComponent)
         }
         XCTAssertEqual(store.items().map(\.text), ["留下来的"])
     }
@@ -173,6 +175,51 @@ final class ClipboardStoreTests: XCTestCase {
         XCTAssertEqual(sqlite3_exec(handle, sql, nil, nil, nil), SQLITE_OK, String(cString: sqlite3_errmsg(handle)))
     }
 
+    private func databaseInteger(_ sql: String) throws -> Int64 {
+        var connection: OpaquePointer?
+        XCTAssertEqual(sqlite3_open(directory.appending(path: "history.sqlite").path, &connection), SQLITE_OK)
+        let handle = try XCTUnwrap(connection)
+        defer { sqlite3_close(handle) }
+        var prepared: OpaquePointer?
+        XCTAssertEqual(sqlite3_prepare_v2(handle, sql, -1, &prepared, nil), SQLITE_OK, String(cString: sqlite3_errmsg(handle)))
+        let statement = try XCTUnwrap(prepared)
+        defer { sqlite3_finalize(statement) }
+        XCTAssertEqual(sqlite3_step(statement), SQLITE_ROW)
+        return sqlite3_column_int64(statement, 0)
+    }
+
+    func testIndexedSearchKeepsLiteralSubstringAndOrderingRules() throws {
+        let store = ClipboardStore(directory: directory)
+        XCTAssertEqual(try databaseInteger("PRAGMA user_version"), 3)
+        XCTAssertEqual(try databaseInteger("SELECT v FROM items_fts_config WHERE k='secure-delete'"), 1)
+        let first = try XCTUnwrap(store.add(text("abc-剪贴板-XYZ 😃星星 100%_\\ a\"b OR * ÄBC")))
+        let second = try XCTUnwrap(store.add(text("ABC-剪贴板-xyz"), at: .distantFuture))
+        _ = try XCTUnwrap(store.add(text("abc-其他-xyz 100xy\\ a b")))
+        store.setPinned(true, id: first)
+        XCTAssertEqual(store.items(matching: " ABC-剪贴板-xyz ").map(\.id), [first, second])
+        XCTAssertEqual(store.items(matching: "剪贴板", limit: 1).map(\.id), [first])
+        XCTAssertEqual(store.items(matching: "贴板").map(\.id), [first, second])
+        for keyword in ["😃星星", "100%_\\", "a\"b", "OR *", "ÄBC"] {
+            XCTAssertEqual(store.items(matching: keyword).map(\.id), [first], keyword)
+        }
+        XCTAssertTrue(store.items(matching: "äbc").isEmpty)
+        XCTAssertTrue(store.items(matching: "abc-剪贴板-xyz", limit: 0).isEmpty)
+    }
+
+    func testIndexTracksOCRReplacementsAndDeletionAcrossReopen() throws {
+        let store = ClipboardStore(directory: directory)
+        let saved = try image(store, value: 7)
+        store.setRecognizedText("图片文字", id: saved.id)
+        XCTAssertEqual(store.items(matching: "片文字").map(\.id), [saved.id])
+        store.setRecognizedText("新识别结果", id: saved.id)
+        XCTAssertEqual(try databaseInteger("SELECT count(*) FROM items_fts WHERE items_fts MATCH '片文字'"), 0)
+        let reopened = ClipboardStore(directory: directory)
+        XCTAssertEqual(reopened.items(matching: "识别结").map(\.id), [saved.id])
+        reopened.delete(id: saved.id)
+        XCTAssertEqual(try databaseInteger("SELECT count(*) FROM items_fts WHERE items_fts MATCH '识别结'"), 0)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: saved.url.path))
+    }
+
     private func image(_ store: ClipboardStore, value: UInt8) throws -> (id: Int64, url: URL, data: Data) {
         let data = Data([0x89, 0x50, 0x4e, 0x47, value])
         let id = try XCTUnwrap(store.add(ClipboardCapture(kind: .image, text: "", imagePNG: data)))
@@ -286,7 +333,7 @@ final class ClipboardStoreTests: XCTestCase {
         XCTAssertEqual(store.item(id: id)?.recognizedText, "")
     }
 
-    func testMigratesTheFirstSchema() throws {
+    private func createLegacyDatabase(_ setup: String) throws {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         var handle: OpaquePointer?
         let path = directory.appending(path: "history.sqlite").path(percentEncoded: false)
@@ -295,16 +342,69 @@ final class ClipboardStoreTests: XCTestCase {
             CREATE TABLE items (id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT NOT NULL, text TEXT NOT NULL DEFAULT '',
                 image_name TEXT, hash TEXT NOT NULL UNIQUE, source_app TEXT, created_at REAL NOT NULL, used_at REAL NOT NULL,
                 pinned INTEGER NOT NULL DEFAULT 0, byte_size INTEGER NOT NULL DEFAULT 0);
-            INSERT INTO items (kind, text, hash, created_at, used_at) VALUES ('text', '旧的记录', 'text:old', 1, 1);
-            PRAGMA user_version = 1;
+            \(setup)
             """
         XCTAssertEqual(sqlite3_exec(handle, old, nil, nil, nil), SQLITE_OK)
         sqlite3_close(handle)
+    }
 
+    func testMigratesTheFirstSchema() throws {
+        try createLegacyDatabase("""
+            INSERT INTO items (kind, text, hash, created_at, used_at) VALUES ('text', '旧的记录', 'text:old', 1, 1);
+            PRAGMA user_version = 1;
+            """)
         let store = ClipboardStore(directory: directory)
         XCTAssertEqual(store.items().map(\.text), ["旧的记录"])
         XCTAssertNil(store.items().first?.recognizedText)
         XCTAssertEqual(store.items(matching: "旧的").count, 1)
+        XCTAssertEqual(store.items(matching: "的记录").count, 1)
+        XCTAssertEqual(try databaseInteger("PRAGMA user_version"), 3)
+    }
+
+    func testFailedIndexMigrationLeavesTheOriginalDatabaseUsable() throws {
+        try createLegacyDatabase("""
+            ALTER TABLE items ADD COLUMN recognized_text TEXT;
+            CREATE TABLE items_fts_pending (id INTEGER PRIMARY KEY);
+            INSERT INTO items (kind, text, hash, created_at, used_at) VALUES ('text', '旧的记录', 'text:old', 1, 1);
+            PRAGMA user_version = 2;
+            """)
+        let store = ClipboardStore(directory: directory)
+        XCTAssertEqual(try databaseInteger("PRAGMA user_version"), 2)
+        XCTAssertEqual(try databaseInteger("SELECT count(*) FROM sqlite_master WHERE name='items_fts'"), 0)
+        XCTAssertEqual(store.items(matching: "的记录").count, 1)
+        let newID = try XCTUnwrap(store.add(text("新的记录")))
+        store.delete(id: newID)
+        XCTAssertEqual(store.items().map(\.text), ["旧的记录"])
+    }
+
+    func testSearchWhileMigrating5000ItemsAndAfterBulkDeletion() async throws {
+        try createLegacyDatabase("""
+            ALTER TABLE items ADD COLUMN recognized_text TEXT;
+            WITH RECURSIVE ids(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM ids WHERE i<5000)
+            INSERT INTO items (kind, text, hash, created_at, used_at, pinned, recognized_text)
+                SELECT 'text', '历史记录' || i, 'text:' || i, i, i, i=1, '图片识别第' || i || '项' FROM ids;
+            PRAGMA user_version = 2;
+            """)
+        let store = ClipboardStore(directory: directory)
+        let oldest = await store.searchItems(matching: "识别第1项")
+        XCTAssertEqual(oldest.map(\.id), [1])
+        store.setRecognizedText("迁移中更新", id: 2)
+        store.delete(id: 3)
+        let deadline = ContinuousClock.now.advanced(by: .seconds(30))
+        while try databaseInteger("SELECT count(*) FROM items_fts_pending") > 0 {
+            guard ContinuousClock.now < deadline else { return XCTFail("旧记录索引未完成") }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        try database(store, execute: "INSERT INTO items_fts(items_fts, rank) VALUES ('integrity-check', 1)")
+        let updated = await store.searchItems(matching: "迁移中更新")
+        XCTAssertEqual(updated.map(\.id), [2])
+        let newest = await store.searchItems(matching: "记录5000")
+        XCTAssertEqual(newest.map(\.id), [5000])
+        let limited = await store.searchItems(matching: "历史记录", limit: 3)
+        XCTAssertEqual(limited.map(\.id), [1, 5000, 4999])
+        store.clear(keepPinned: true)
+        XCTAssertEqual(store.items(matching: "历史记录").map(\.id), [1])
+        XCTAssertEqual(try databaseInteger("SELECT count(*) FROM items_fts WHERE items_fts MATCH '历史记'"), 1)
     }
 
     /// 白底黑字的一张图

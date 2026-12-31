@@ -2,6 +2,10 @@
 
 English notes start with 0.74.0. Earlier versions are only in [CHANGELOG.md](CHANGELOG.md) (Chinese).
 
+## Unreleased
+
+- Clipboard history now indexes text and text recognized in images on your Mac for faster searches in long histories. Older items stay searchable while Pop indexes them in the background.
+
 ## 0.75.0 (2026-12-27)
 
 - Switch between translation and dictionary with ⌘D. Browse local definitions by part of speech, sense and example. Looking up a word directly leaves translation engines idle.

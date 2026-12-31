@@ -82,6 +82,7 @@ final class ClipboardStore: @unchecked Sendable {
 
     private var db: OpaquePointer?
     private let queue: DispatchQueue
+    private var hasSearchIndex = false
 
     static var defaultDirectory: URL {
         let fileManager = FileManager.default
@@ -183,24 +184,61 @@ final class ClipboardStore: @unchecked Sendable {
     }
 
     /// 在 queue 上调用
-    private func query(_ search: String, limit: Int) -> [ClipboardItem] {
+    private func query(_ search: String, limit: Int, useIndex: Bool = true) -> [ClipboardItem] {
         var items: [ClipboardItem] = []
         let keyword = search.trimmingCharacters(in: .whitespacesAndNewlines)
+        let match = useIndex && hasSearchIndex ? searchTerms(keyword) : nil
         var values: [SQLValue] = []
         var sql = "SELECT \(Self.columns) FROM items"
         if !keyword.isEmpty {
-            sql += " WHERE text LIKE ? ESCAPE '\\' OR recognized_text LIKE ? ESCAPE '\\'"
+            sql += " WHERE"
+            // 三元组先缩小范围，最后仍用原来的 LIKE 核对字面子串、大小写和所在列。
+            // 旧记录分批补索引，尚未处理的也要查，不能让历史在迁移期间暂时消失。
+            if let match {
+                sql += " id IN (\(Self.indexCandidates)) AND"
+                values.append(.text(match))
+            }
+            sql += " (text LIKE ? ESCAPE '\\' OR recognized_text LIKE ? ESCAPE '\\')"
             let pattern = "%" + Self.escapeLike(keyword) + "%"
             values += [.text(pattern), .text(pattern)]
         }
         sql += " ORDER BY pinned DESC, used_at DESC LIMIT ?"
         values.append(.int(Int64(max(limit, 0))))
-        _ = run(sql, values) { statement in
+        let success = run(sql, values) { statement in
             if let item = Self.item(from: statement) {
                 items.append(item)
             }
         }
+        if !success, match != nil {
+            return query(search, limit: limit, useIndex: false)
+        }
         return items
+    }
+
+    private static let indexCandidates = "SELECT rowid FROM items_fts WHERE items_fts MATCH ? UNION ALL SELECT id FROM items_fts_pending"
+
+    /// detail=none 不存位置，只能查单个三元组。取首尾及中间几处，避免搜网址时仅按 htt 筛选。
+    /// MATCH 用双引号包住字面量，内部的双引号写两次；短词和含零字符的词仍直接用 LIKE。
+    private func searchTerms(_ keyword: String) -> String? {
+        let scalars = keyword.unicodeScalars
+        let first = scalars.prefix(3)
+        guard first.count == 3, !keyword.utf8.contains(0) else { return nil }
+        func quote(_ value: String) -> String {
+            "\"" + value.replacingOccurrences(of: "\"", with: "\"\"") + "\""
+        }
+        var terms = [quote(String(first))]
+        if scalars.count >= 9 {
+            terms.append(quote(String(scalars.dropFirst((scalars.count - 3) / 2).prefix(3))))
+        }
+        if scalars.count > 3 {
+            terms.append(quote(String(scalars.suffix(3))))
+        }
+        let match = terms.joined(separator: " AND ")
+        // 面板最多显示 300 条。常见词或迁移初期的候选太多，按原有顺序找到足够的结果
+        // 就可以停，避免把几万条记录全部取出再排序。
+        var tooMany = false
+        let success = run("\(Self.indexCandidates) LIMIT 1 OFFSET 512", [.text(match)]) { _ in tooMany = true }
+        return success && !tooMany ? match : nil
     }
 
     func item(id: Int64) -> ClipboardItem? {
@@ -366,6 +404,70 @@ final class ClipboardStore: @unchecked Sendable {
             execute("ALTER TABLE items ADD COLUMN recognized_text TEXT")
             execute("PRAGMA user_version = 2")
         }
+        if userVersion() == 2 {
+            installSearchIndex()
+        }
+        hasSearchIndex = userVersion() == 3
+        if hasSearchIndex {
+            scheduleIndexBackfill()
+        }
+    }
+
+    /// 第 3 版。只存三元组和记录 ID，不在索引里再存一份原文。
+    /// SQLite 的 secure_delete 不会清理 FTS5 旧词条，必须同时打开索引自己的安全删除。
+    /// 不支持时整次迁移回滚，保留原来的读写和搜索。
+    private func installSearchIndex() {
+        guard execute("BEGIN IMMEDIATE") else { return }
+        if !execute("""
+            CREATE VIRTUAL TABLE items_fts USING fts5(
+                text, recognized_text, content='items', content_rowid='id',
+                tokenize='trigram', detail=none, columnsize=0
+            );
+            INSERT INTO items_fts(items_fts, rank) VALUES ('secure-delete', 1);
+            CREATE TABLE items_fts_pending (id INTEGER PRIMARY KEY);
+            INSERT INTO items_fts_pending SELECT id FROM items;
+
+            CREATE TRIGGER items_fts_insert AFTER INSERT ON items BEGIN
+                INSERT INTO items_fts(rowid, text, recognized_text) VALUES (new.id, new.text, new.recognized_text);
+            END;
+            CREATE TRIGGER items_fts_update AFTER UPDATE OF text, recognized_text ON items
+            WHEN NOT EXISTS (SELECT 1 FROM items_fts_pending WHERE id = old.id) BEGIN
+                INSERT INTO items_fts(items_fts, rowid, text, recognized_text)
+                    VALUES ('delete', old.id, old.text, old.recognized_text);
+                INSERT INTO items_fts(rowid, text, recognized_text) VALUES (new.id, new.text, new.recognized_text);
+            END;
+            CREATE TRIGGER items_fts_delete AFTER DELETE ON items BEGIN
+                INSERT INTO items_fts(items_fts, rowid, text, recognized_text)
+                    SELECT 'delete', old.id, old.text, old.recognized_text
+                    WHERE NOT EXISTS (SELECT 1 FROM items_fts_pending WHERE id = old.id);
+                DELETE FROM items_fts_pending WHERE id = old.id;
+            END;
+            PRAGMA user_version = 3;
+            COMMIT;
+            """) {
+            execute("ROLLBACK")
+        }
+    }
+
+    /// 旧库只在打开时登记 ID，后台每次处理一小批，给搜索、复制和删除让出队列。
+    /// 索引和进度一起提交，即使中途退出也能在下次启动时继续。
+    private func scheduleIndexBackfill() {
+        var pending = false
+        guard run("SELECT 1 FROM items_fts_pending LIMIT 1", [], row: { _ in pending = true }), pending else { return }
+        queue.async { [weak self] in
+            guard let self, self.execute("BEGIN IMMEDIATE") else { return }
+            let batch = "SELECT id FROM items_fts_pending ORDER BY id DESC LIMIT 32"
+            guard self.execute("""
+                INSERT INTO items_fts(rowid, text, recognized_text)
+                    SELECT id, text, recognized_text FROM items WHERE id IN (\(batch));
+                DELETE FROM items_fts_pending WHERE id IN (\(batch));
+                COMMIT;
+                """) else {
+                self.execute("ROLLBACK")
+                return
+            }
+            self.scheduleIndexBackfill()
+        }
     }
 
     private static let damagedPrefix = "history-损坏-"
@@ -470,11 +572,24 @@ final class ClipboardStore: @unchecked Sendable {
             victims.append((id: sqlite3_column_int64(statement, 0), imageName: Self.text(statement, 1)))
         }
         guard selected, !victims.isEmpty else { return 0 }
+        // 大量逐词安全删除会卡住清空操作。清理大半历史时在同一事务清掉整个索引，
+        // 只给留下的记录重新建索引。回滚时原文、旧索引和待处理 ID 也会一起恢复。
+        var resetIndex = false
+        if hasSearchIndex, victims.count >= 32 {
+            _ = run("SELECT COUNT(*) FROM items", []) { statement in
+                resetIndex = Int64(victims.count) * 2 >= sqlite3_column_int64(statement, 0)
+            }
+            if resetIndex {
+                guard execute("INSERT INTO items_fts(items_fts) VALUES ('delete-all')"),
+                      execute("INSERT OR IGNORE INTO items_fts_pending SELECT id FROM items") else { return 0 }
+            }
+        }
         for victim in victims {
             guard run("DELETE FROM items WHERE id = ?", [.int(victim.id)]), sqlite3_changes(db) == 1 else { return 0 }
         }
         guard execute("COMMIT") else { return 0 }
         committed = true
+        if resetIndex { scheduleIndexBackfill() }
         for victim in victims {
             if let name = victim.imageName {
                 try? FileManager.default.removeItem(at: imagesDirectory.appending(path: name))
