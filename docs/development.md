@@ -20,7 +20,7 @@ After running from Xcode:
 
 > **Always sign with a fixed development certificate** (set `DEVELOPMENT_TEAM` in `Local.xcconfig`). With ad-hoc signing (“-”), macOS treats every rebuild as a new app and the Accessibility permission stops working; you then have to click Reset Old Permission in Pop's Settings → General (or remove Pop in System Settings) and grant it again.
 
-**No paid developer account?** Add these two lines to `Config/Local.xcconfig` to develop without the iCloud capability (iCloud sync shows as unavailable):
+**No paid developer account?** Add these two lines to `Config/Local.xcconfig` to develop without the iCloud capability (the Backup page still offers import and export):
 
 ```
 POP_ENTITLEMENTS = Pop/Resources/Pop-NoCloud.entitlements
@@ -49,9 +49,15 @@ Pop's development language is Simplified Chinese, and interface text uses the Ch
 - CI builds with `SWIFT_EMIT_LOC_STRINGS=YES` and runs `scripts/check-localization.py`, which checks that both languages have the same keys and placeholders and that every Chinese string used in the code has an English translation. Missing keys are listed in the log in `.strings` format.
 - Unit tests run with the Chinese interface (the scheme's test language is `zh-Hans`).
 
+### Settings compatibility
+
+**Bump `AppSettings.currentSchema` whenever you add a persisted field**, including nested settings, or make an incompatible change. Keep older files readable with migration defaults. `AppSettings`, `SyncEnvelope` and `SettingsBackup` write the same integer `schema`. The envelope’s `version` tracks the container format separately. Missing schema markers identify legacy files.
+
+An unsupported outer or nested version stops import before plugin or settings writes. A newer local file stays read-only. Cloud reconciliation and delayed uploads both read the current settings value before comparing timestamps. A newer or unreadable value blocks both directions for settings. Plugin sync uses a separate key. Builds predating these checks cannot enforce them, so update all Macs before exchanging settings.
+
 ### iCloud sync
 
-- Uses iCloud key-value storage (`NSUbiquitousKeyValueStore`). Pop has no servers; data lives in the user's own iCloud.
+- Official GitHub and App Store builds offer file backups. Builds signed with the iCloud entitlement use the user’s own iCloud key-value store (`NSUbiquitousKeyValueStore`).
 - Requires signing with a paid developer account. `Config/Pop.xcconfig` uses `Pop/Resources/Pop.entitlements`, which includes the iCloud capability, by default.
 - When several Macs make changes, the latest one wins. A newly set up Mac adopts the cloud settings on its first sync instead of overwriting them with defaults.
 - The iCloud storage identifier is made of the Team ID and bundle ID, so **don't change the bundle ID after releasing**, or existing users' synced data can't be found. Before releasing, change `POP_BUNDLE_ID` in `Config/Pop.xcconfig` to your own.

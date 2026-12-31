@@ -5,9 +5,22 @@ import SystemConfiguration
 
 /// 上传到 iCloud 的内容：设置本身 + 来自哪台设备（显示用）。
 struct SyncEnvelope: Codable, Equatable {
-    var version = 1
+    private(set) var version = 1
+    private(set) var schema = AppSettings.currentSchema
     var device: String
     var settings: AppSettings
+
+    init(device: String, settings: AppSettings) {
+        self.device = device
+        self.settings = settings
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        try c.checkSettingsSchema(.schema, version: .version)
+        device = try c.decode(String.self, forKey: .device)
+        settings = try c.decode(AppSettings.self, forKey: .settings)
+    }
 }
 
 /// 上传到 iCloud 的用户插件列表（和设置分开存，插件多了也不影响设置的同步）。
@@ -42,6 +55,15 @@ enum SyncResolver {
         return .none
     }
 
+    /// 缺少云端数据和读不懂已有数据必须分开，后者禁止上传。延迟写入也经过这里。
+    static func resolve(local: AppSettings, remoteValue: Any?) throws -> (action: Action, remote: SyncEnvelope?) {
+        let remote = try remoteValue.map { value in
+            guard let data = value as? Data else { throw SettingsFormatError.invalid }
+            return try JSONDecoder().decode(SyncEnvelope.self, from: data)
+        }
+        return (resolve(local: local, remote: remote?.settings), remote)
+    }
+
     static func resolve(local: AppSettings, remote: AppSettings?) -> Action {
         resolve(localModifiedAt: local.modifiedAt, remoteModifiedAt: remote?.modifiedAt,
                 sameContent: remote?.hasSameContent(as: local) ?? false)
@@ -54,6 +76,7 @@ enum SyncResolver {
 final class CloudSync: ObservableObject {
     @Published private(set) var isEnabled: Bool
     @Published private(set) var statusText = String(localized: "未开启")
+    @Published private(set) var settingsWarning: String?
     @Published private(set) var lastSyncDate: Date?
     @Published private(set) var lastRemoteDevice: String? = nil
 
@@ -131,6 +154,7 @@ final class CloudSync: ObservableObject {
         } else {
             settingsPush?.cancel()
             pluginsPush?.cancel()
+            settingsWarning = nil
             statusText = String(localized: "未开启")
         }
     }
@@ -164,20 +188,31 @@ final class CloudSync: ObservableObject {
     }
 
     private func reconcileSettings(_ store: NSUbiquitousKeyValueStore) {
-        let remote = store.data(forKey: Self.settingsKey).flatMap { try? JSONDecoder().decode(SyncEnvelope.self, from: $0) }
-        if let remote {
-            lastRemoteDevice = remote.device
-        }
-        switch SyncResolver.resolve(local: settingsStore.settings, remote: remote?.settings) {
-        case .applyRemote:
-            if let remote {
-                settingsStore.applyRemote(remote.settings)
+        guard isEnabled, !settingsStore.isReadOnly else { return }
+        do {
+            let (action, remote) = try SyncResolver.resolve(local: settingsStore.settings,
+                                                            remoteValue: store.object(forKey: Self.settingsKey))
+            settingsWarning = nil
+            lastRemoteDevice = remote?.device
+            switch action {
+            case .applyRemote:
+                if let remote {
+                    settingsStore.applyRemote(remote.settings)
+                    markSynced()
+                }
+            case .pushLocal:
+                pushSettings()
+            case .none:
                 markSynced()
             }
-        case .pushLocal:
-            pushSettings()
-        case .none:
-            markSynced()
+        } catch {
+            settingsPush?.cancel()
+            lastRemoteDevice = nil
+            if case SettingsFormatError.newer = error {
+                settingsWarning = String(localized: "另一台 Mac 的 Pop 更新了。请更新这台 Mac 上的 Pop，再同步设置。")
+            } else {
+                settingsWarning = String(localized: "无法读取云端设置，已暂停同步设置。")
+            }
         }
     }
 
@@ -205,7 +240,8 @@ final class CloudSync: ObservableObject {
         settingsPush?.cancel()
         let item = DispatchWorkItem { [weak self] in
             MainActor.assumeIsolated {
-                self?.pushSettings()
+                guard let self, let store = self.store else { return }
+                self.reconcileSettings(store)
             }
         }
         settingsPush = item
@@ -244,6 +280,8 @@ final class CloudSync: ObservableObject {
     }
 
     private func markSynced() {
+        // 单独同步了插件，不能把受阻的设置也标记为已同步。
+        guard settingsWarning == nil else { return }
         let now = Date()
         lastSyncDate = now
         UserDefaults.standard.set(now, forKey: Self.lastSyncKey)

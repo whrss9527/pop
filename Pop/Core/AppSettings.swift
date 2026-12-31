@@ -860,6 +860,10 @@ struct AISettings: Codable, Equatable {
 
 /// 所有需要持久化（并通过 iCloud 同步）的设置。
 struct AppSettings: Codable, Equatable {
+    /// 新增持久化字段（包括嵌套字段）时递增。旧数据成功迁移后统一按当前版本写出。
+    static let currentSchema = 1
+    private(set) var schema = AppSettings.currentSchema
+
     var trigger = TriggerSettings()
     var toolbar = ToolbarSettings()
     var ring = RingLayout.default
@@ -888,6 +892,7 @@ struct AppSettings: Codable, Equatable {
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
+        try c.checkSettingsSchema(.schema)
         let d = AppSettings()
         trigger = c.lenient(.trigger, default: d.trigger)
         toolbar = c.lenient(.toolbar, default: d.toolbar)
@@ -1006,7 +1011,25 @@ struct AppSettings: Codable, Equatable {
     }
 }
 
+enum SettingsFormatError: Error {
+    case newer
+    case invalid
+}
+
 extension KeyedDecodingContainer {
+    /// 旧文件没有 schema。显式写了版本却读不出来时，不能按旧版处理。
+    func checkSettingsSchema(_ key: Key, version: Key? = nil) throws {
+        if let version {
+            let format = try decode(Int.self, forKey: version)
+            guard format > 0 else { throw SettingsFormatError.invalid }
+            guard format <= 1 else { throw SettingsFormatError.newer }
+        }
+        guard contains(key) else { return }
+        let schema = try decode(Int.self, forKey: key)
+        guard schema > 0 else { throw SettingsFormatError.invalid }
+        guard schema <= AppSettings.currentSchema else { throw SettingsFormatError.newer }
+    }
+
     /// 解码失败（字段缺失、类型不对、未知枚举值）时回退到默认值，
     /// 保证新旧版本之间通过 iCloud 交换设置时不会整体解码失败。
     func lenient<T: Decodable>(_ key: Key, default defaultValue: T) -> T {

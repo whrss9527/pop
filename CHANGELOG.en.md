@@ -2,6 +2,10 @@
 
 English notes start with 0.74.0. Earlier versions are only in [CHANGELOG.md](CHANGELOG.md) (Chinese).
 
+## Unreleased
+
+- Pop prompts you to update before opening newer backup or cloud settings formats. It leaves local and cloud settings intact and lists fields at risk when it can identify them.
+
 ## 0.75.0 (2026-12-27)
 
 - Switch between translation and dictionary with ⌘D. Browse local definitions by part of speech, sense and example. Looking up a word directly leaves translation engines idle.

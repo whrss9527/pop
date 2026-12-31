@@ -151,12 +151,19 @@ struct SettingsRootView: View {
 
     @ObservedObject var navigation: SettingsNavigation
     @EnvironmentObject var registry: PluginRegistry
+    @EnvironmentObject private var store: SettingsStore
 
     var body: some View {
         VStack(spacing: 0) {
             SettingsTabBar(selection: $navigation.tab)
             Divider()
+            if store.isReadOnly {
+                Text("无法读取本机设置，已保留原始数据并暂停写入。请检查 Pop 版本。")
+                    .foregroundStyle(.orange)
+                    .padding(.top, 8)
+            }
             page(navigation.tab)
+                .disabled(store.isReadOnly && navigation.tab != .update)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .frame(width: Self.size.width, height: Self.size.height)

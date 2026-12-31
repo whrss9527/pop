@@ -132,7 +132,9 @@ final class AppController {
         }
         MainMenu.install()
         // 老用户迁移到插件包，装上设置里要的、缺着的插件包（Pop 更新后换成对应的版本）
-        pluginManager.start()
+        if !settingsStore.isReadOnly {
+            pluginManager.start()
+        }
         if ProcessInfo.processInfo.environment["POP_PLUGIN_DATA_DIR"] != nil {
             let ring = RingViewModel(layout: settingsStore.settings.ring, catalog: registry.catalog,
                                      installed: Set(settingsStore.settings.installedPlugins), content: nil)
@@ -265,6 +267,13 @@ final class AppController {
            let summary = Changelog.whatsNew(current: UpdateChecker.currentVersion, releases: Changelog.bundled),
            UpdateNotificationGate.claim() {
             Notifier.shared.showWhatsNew(version: UpdateChecker.currentVersion, summary: summary)
+        }
+        // 读不懂本机设置时不能按默认偏好启动剪贴板监控、快捷键和同步。保留手动更新入口。
+        if settingsStore.isReadOnly {
+            coordinator.isPaused = true
+            statusItem.refresh()
+            settingsWindow.show(tab: .update)
+            return
         }
         statusItem.onTogglePause = { [weak self] in
             self?.togglePause()

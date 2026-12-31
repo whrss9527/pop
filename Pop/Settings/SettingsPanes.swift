@@ -1207,8 +1207,9 @@ struct SyncSettingsView: View {
                 Section {
                     Toggle("通过 iCloud 同步设置", isOn: Binding(get: { sync.isEnabled }, set: { sync.setEnabled($0) }))
                     LabeledContent("状态") {
-                        Text(sync.statusText)
-                            .foregroundStyle(.secondary)
+                        Text(sync.settingsWarning ?? sync.statusText)
+                            .foregroundStyle(sync.settingsWarning == nil ? Color.secondary : Color.orange)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
                     if let date = sync.lastSyncDate {
                         LabeledContent("上次同步") {
@@ -1275,6 +1276,14 @@ struct SyncSettingsView: View {
         let backup: SettingsBackup
         do {
             backup = try SettingsBackup.decode(try Data(contentsOf: url))
+        } catch let error as SettingsBackup.Failure where error.requiresUpdate {
+            let warning = NSAlert()
+            warning.alertStyle = .warning
+            warning.messageText = String(localized: "请先更新 Pop，再导入备份")
+            warning.informativeText = error.message
+            warning.runModal()
+            backupMessage = error.message
+            return
         } catch {
             backupMessage = (error as? SettingsBackup.Failure)?.message ?? String(localized: "读不了这个文件：\(error.localizedDescription)")
             return

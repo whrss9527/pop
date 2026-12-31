@@ -20,7 +20,7 @@ make open                                                # 生成 Pop.xcodeproj 
 
 > **一定要用固定的开发证书签名**（在 `Local.xcconfig` 里设置 `DEVELOPMENT_TEAM`）。用「本地签名（-）」的话，每次重新编译系统都会把 Pop 当成新 App，辅助功能授权会失效，需要在 Pop 的「设置 → 通用」里点「清除旧的授权记录」（或者在系统设置里删掉 Pop）再重新授权。
 
-**没有付费开发者账号？** 在 `Config/Local.xcconfig` 里加上下面两行，关掉 iCloud 能力后也能正常开发（iCloud 同步会显示为不可用）：
+**没有付费开发者账号？** 在 `Config/Local.xcconfig` 里加上下面两行，关掉 iCloud 能力后也能正常开发（「备份」页仍可导入和导出）：
 
 ```
 POP_ENTITLEMENTS = Pop/Resources/Pop-NoCloud.entitlements
@@ -49,9 +49,15 @@ Pop 的开发语言是简体中文，界面文字直接用中文原文作 key；
 - CI 编译时打开 `SWIFT_EMIT_LOC_STRINGS`，再用 `scripts/check-localization.py` 检查：两种语言的 key 和占位符一致，代码里用到的每一条中文都有英文翻译；缺的 key 会按 `.strings` 的格式列在日志里；
 - 单元测试固定用中文界面跑（scheme 的测试语言是 `zh-Hans`）。
 
+### 设置格式兼容
+
+**每次新增持久化字段（包括嵌套字段）或引入不兼容改动，都必须递增 `AppSettings.currentSchema`**，并用迁移默认值兼容旧文件。`AppSettings`、`SyncEnvelope` 和 `SettingsBackup` 写入同一个整数 `schema`。外层的 `version` 单独标记容器格式。缺少 `schema` 的文件按旧格式读取。
+
+外层或内层版本超出支持范围时，在写入任何设置和插件前停止导入。本机遇到新版设置时进入只读模式。同步协调和延迟上传都会先重读云端设置，确认格式可读再比较修改时间。遇到更新或无法读取的数据时暂停双向设置同步。插件使用独立的同步键。尚未增加版本检查的旧版无法提供这层保护，建议所有 Mac 更新后再交换设置。
+
 ### iCloud 同步
 
-- 使用 iCloud 键值存储（`NSUbiquitousKeyValueStore`），Pop 没有服务器，数据存在用户自己的 iCloud 里；
+- GitHub 和 App Store 正式版提供文件备份。自行签名并带有 iCloud 能力的构建使用用户自己的 iCloud 键值存储（`NSUbiquitousKeyValueStore`）。
 - 需要付费开发者账号签名，`Config/Pop.xcconfig` 默认使用带 iCloud 能力的 `Pop/Resources/Pop.entitlements`；
 - 多台 Mac 都改过时以最后一次修改为准；新装的 Mac 第一次同步会直接采用云端配置，不会用默认设置覆盖云端；
 - iCloud 的存储标识由 Team ID + Bundle ID 组成，**正式发布后不要再改 Bundle ID**，否则老用户的同步数据会找不到。发布前在 `Config/Pop.xcconfig` 里把 `POP_BUNDLE_ID` 改成你自己的。
