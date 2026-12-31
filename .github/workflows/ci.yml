@@ -156,6 +156,8 @@ jobs:
           retention-days: 14
 
       - name: Launch smoke test
+        env:
+          POP_REQUIRE_STATUS_ITEM_TIMING: "1"
         run: scripts/launch-smoke.sh "$APP"
 
       - name: Check DMG drag installation

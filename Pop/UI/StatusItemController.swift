@@ -44,6 +44,18 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         menu.delegate = self
         statusItem.menu = menu
         refresh()
+        if StartupTrace.awaitingStatusItem {
+            NotificationCenter.default.addObserver(self, selector: #selector(didUpdateWindows(_:)),
+                                                   name: NSApplication.didUpdateNotification, object: NSApp)
+        }
+    }
+
+    /// 等 AppKit 刷新窗口后再结束计时。macOS 26 由控制中心托管，不能要求进程有自己的菜单栏窗口。
+    @objc private func didUpdateWindows(_ notification: Notification) {
+        guard statusItem.isVisible, let button = statusItem.button,
+              button.image != nil || !button.title.isEmpty else { return }
+        NotificationCenter.default.removeObserver(self, name: NSApplication.didUpdateNotification, object: NSApp)
+        StartupTrace.endStatusItemInterval()
     }
 
     func refresh() {

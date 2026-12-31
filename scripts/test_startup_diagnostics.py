@@ -14,6 +14,45 @@ spec.loader.exec_module(diagnostics)
 
 
 class StartupDiagnosticsTests(unittest.TestCase):
+    def report_status_item(self, path, required):
+        environment = dict(os.environ, ROOT=str(Path(__file__).resolve().parents[1]),
+                           POP_REQUIRE_STATUS_ITEM_TIMING="1" if required else "0")
+        return subprocess.run(["bash", "-c", '''set -euo pipefail
+source "$ROOT/scripts/startup-diagnostics.sh"
+report_status_item_timing "$1" 55
+''', "test", str(path)], env=environment, capture_output=True, text=True, timeout=10)
+
+    def test_absent_status_item_timing_is_only_optional_for_legacy_hosts(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary) / "status-item.txt"
+            path.touch()
+            self.assertEqual(self.report_status_item(path, required=False).returncode, 0)
+            self.assertNotEqual(self.report_status_item(path, required=True).returncode, 0)
+            path.write_text("mainToStatusItem 56 1 2\n")
+            self.assertNotEqual(self.report_status_item(path, required=False).returncode, 0)
+
+    def test_status_item_cli_prints_elapsed_time_without_a_total_duration_gate(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary) / "status item.txt"
+            # 总启动耗时可以超过两秒，主线程卡顿仍由 HangWatchdog 单独判定。
+            start = 10**18
+            path.write_text(f"mainToStatusItem 55 {start} {start + 2_345_678_000}\n")
+            result = self.report_status_item(path, required=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("MainToStatusItem (PID 55): 2345.678 ms", result.stdout)
+
+    def test_status_item_rejects_other_launches_incomplete_and_invalid_intervals(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary) / "status-item.txt"
+            valid = "mainToStatusItem 55 1 2\n"
+            for record in ("", valid.rstrip(), valid + valid, "mainToStatusItem 56 1 2\n",
+                           "mainToStatusItem 55 1 1\n", "mainToStatusItem 55 2 1\n",
+                           f"mainToStatusItem 55 1 {2**64}\n", "mainToStatusItem 55 1 NaN\n",
+                           "hang 1 2.040\n"):
+                with self.subTest(record=record), self.assertRaises(ValueError):
+                    path.write_text(record)
+                    diagnostics.status_item_milliseconds(path, 55)
+
     def testClockBoundaryCannotHideAnInstalledEventFromTheOwnedProcess(self):
         records = [
             {"processID": 54, "timestamp": "2026-10-15 20:12:45.500", "eventMessage": "installed plugin old"},
@@ -99,11 +138,15 @@ exit "$ORIGINAL_STATUS"
             hang = root / "hang.txt"
             hang.write_text("stall ../escape\nstall 1\nstall 1\nstall 2\nstall 3\nstall 4\nhang 5 2.040\n")
             tool = root / "sample"
-            tool.write_text(f"#!{sys.executable}\nimport pathlib,sys\npathlib.Path(sys.argv[-1]).write_text('raw sample')\n")
+            # 同一秒内要启动四个子进程，避免把 Python 解释器冷启动时间算进替身工具的采样预算。
+            tool.write_text("""#!/bin/sh
+[ "$5" = "-file" ] || exit 1
+printf 'raw sample' > "$6"
+""")
             tool.chmod(0o755)
             output = root / "out"
             results = diagnostics.watch(hang, output, duration=1, sample_tool=str(tool),
-                                        pid_command=[sys.executable, "-c", "print(123)"])
+                                        pid_command=["/bin/echo", "123"])
             self.assertEqual([item["stall"] for item in results], ["1", "2", "3"])
             self.assertEqual(len(list(output.glob("*.log"))), 3)
             self.assertEqual((output / "1.txt").read_text(), "raw sample")

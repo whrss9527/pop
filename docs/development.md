@@ -162,6 +162,10 @@ After switching from ad-hoc to certificate signing, the first update still needs
 
 ## Startup stall diagnostics
 
+Set `POP_STARTUP_TRACE=1` and inspect `MainToStatusItem` in Instruments under Points of Interest. The interval starts at `PopMain.main()` and ends on the first AppKit window update with a visible status item containing an icon or its fallback title. On macOS 26, Control Center hosts the icon. The app can measure only its own display submission. The smoke test still verifies the menu bar window or Control Center scene separately.
+
+CI prints the first launch interval in milliseconds and saves the PID and monotonic start and end times in nanoseconds in `build/startup-diagnostics/status-item.txt`. Check for a single line matching the launch PID and compare the result with Instruments on macOS 15 and 26. Total startup can exceed two seconds. The existing gate still applies to individual main-thread stalls. Older hosts used for plugin publication may omit the timing record.
+
 `launch-smoke.sh` keeps the existing two-second main-thread gate for the first launch and plugin installation. `build/startup-diagnostics` preserves separate raw HangLogs, the complete Pop unified log, source SHA, OS/architecture and App signing information. Both CI and signed release workflows upload these files on failure as well as success. Command failures and timeouts are recorded in metadata; incomplete evidence is not a passing result.
 
 Tests set `POP_STARTUP_TRACE=1` to record monotonic spans for each plugin load, directory-status refresh, controller initialization and start. Normal launches leave tracing disabled. A failed first-launch gate remains failed, then starts one separate diagnostic launch: existing half-second stall notices trigger utility-priority sampling, one at a time, at most three samples within a twelve-second observation window. Original and diagnostic HangLogs, start times and the sampled PID remain separate. Attaching a sampler changes timing, so this diagnostic launch never replaces the first gate or proves the underlying bottleneck fixed.

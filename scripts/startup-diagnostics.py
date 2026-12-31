@@ -40,6 +40,20 @@ def read_pids(path):
     return set(pids)
 
 
+def status_item_milliseconds(path, pid):
+    """只接受本次首轮启动的一条完整区间，先用整数相减，再换算毫秒。"""
+    record = re.fullmatch(rb"mainToStatusItem ([1-9][0-9]{0,9}) ([0-9]{1,20}) ([0-9]{1,20})\n",
+                          path.read_bytes())
+    if not record:
+        raise ValueError("菜单栏图标计时缺失、重复或格式错误")
+    owner, start, end = map(int, record.groups())
+    if owner != pid:
+        raise ValueError("菜单栏图标计时与首轮进程 PID 不符")
+    if not 0 < start < end < 2**64:
+        raise ValueError("菜单栏图标计时的单调时钟区间无效")
+    return (end - start) / 1_000_000
+
+
 def capture(command, destination, timeout=15, cwd=None):
     result = {"command": command}
     with destination.open("w") as output:
@@ -148,12 +162,21 @@ def main():
     source.add_argument("--pids-file", type=Path)
     log_args.add_argument("--predicate", default='process == "Pop"')
     log_args.add_argument("--raw-json", type=Path)
+    timing_args = commands.add_parser("status-item")
+    timing_args.add_argument("--pid", type=int, required=True)
+    timing_args.add_argument("--log", type=Path, required=True)
     watch_args = commands.add_parser("watch")
     watch_args.add_argument("--hang-log", type=Path, required=True)
     watch_args.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
     if args.command == "collect":
         collect(args.app, args.output, args.start, args.pids_file)
+    elif args.command == "status-item":
+        try:
+            elapsed = status_item_milliseconds(args.log, args.pid)
+        except (OSError, ValueError) as error:
+            parser.error(str(error))
+        print(f"启动到菜单栏图标首次刷新 MainToStatusItem (PID {args.pid}): {elapsed:.3f} ms")
     elif args.command == "logs":
         pids = read_pids(args.pids_file) if args.pids_file else {args.pid}
         records = process_logs(pids, args.predicate)

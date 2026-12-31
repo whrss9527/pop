@@ -39,7 +39,10 @@ done
 # 旧版本的 Pop（比如「发布插件」用的正式版）不写这个文件
 DIAGNOSTICS="${POP_STARTUP_DIAGNOSTICS_DIR:-$ROOT/build/startup-diagnostics}"
 mkdir -p "$DIAGNOSTICS"
+DIAGNOSTICS="$(cd "$DIAGNOSTICS" && pwd)"
 HANG_LOG="$DIAGNOSTICS/startup-hangs.txt"
+STATUS_ITEM_LOG="$DIAGNOSTICS/status-item.txt"
+: > "$STATUS_ITEM_LOG"
 : > "$HANG_LOG"
 LAUNCH_PID=""
 : > "$DIAGNOSTICS/launch-pids.txt"
@@ -48,12 +51,12 @@ echo "$DIAGNOSTIC_START" > "$DIAGNOSTICS/primary-start.txt"
 source "$ROOT/scripts/startup-diagnostics.sh"
 trap preserve_startup_diagnostics EXIT
 
+PRIMARY_ARGS=(--env "POP_HANG_LOG=${HANG_LOG}" --env POP_STARTUP_TRACE=1 --env "POP_STATUS_ITEM_LOG=${STATUS_ITEM_LOG}")
 if [ ${#PLUGINS[@]} -gt 0 ]; then
   echo "一起装载的插件包：${PLUGINS[*]}"
-  open --env "POP_PLUGIN_DIR=${PLUGIN_DIR}" --env "POP_HANG_LOG=${HANG_LOG}" --env POP_STARTUP_TRACE=1 "$APP"
-else
-  open --env "POP_HANG_LOG=${HANG_LOG}" --env POP_STARTUP_TRACE=1 "$APP"
+  PRIMARY_ARGS+=(--env "POP_PLUGIN_DIR=${PLUGIN_DIR}")
 fi
+open "${PRIMARY_ARGS[@]}" "$APP"
 sleep 10
 
 record_launch_pid() {
@@ -172,6 +175,10 @@ if [ -z "$found_status_item" ]; then
   exit 1
 fi
 
+# 首轮主进程的单调时钟区间，与图标存在检查和主线程卡顿门槛分别判定。
+status_item_timing_failed=""
+report_status_item_timing "$STATUS_ITEM_LOG" "$LAUNCH_PID" || status_item_timing_failed=1
+
 if pop_log_has 'process == "Pop"' 'may order beneath the active application'; then
   echo "❌ 设置窗口是以非前台方式弹出的，会被其他 App 的窗口挡住"
   dump_logs
@@ -208,6 +215,10 @@ fi
 
 pkill -x Pop || true
 check_hangs "启动"
+if [ -n "$status_item_timing_failed" ]; then
+  echo "❌ 缺少有效的首轮启动菜单栏图标计时"
+  exit 1
+fi
 echo "✅ Pop 启动正常：进程存活、有菜单栏图标、设置窗口在最前面"
 
 [ ${#PLUGINS[@]} -gt 0 ] || exit 0

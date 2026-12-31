@@ -8,6 +8,7 @@ enum PopMain {
     private static var appDelegate: AppDelegate?
 
     static func main() {
+        StartupTrace.beginStatusItemInterval()
         let app = NSApplication.shared
         let delegate = AppDelegate()
         appDelegate = delegate

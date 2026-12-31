@@ -164,6 +164,10 @@ make signing-certificate    # 即 scripts/create-signing-certificate.sh，文件
 
 ## 启动停顿诊断
 
+设置 `POP_STARTUP_TRACE=1` 后，可在 Instruments 的 Points of Interest 中查看 `MainToStatusItem` 区间。起点是 `PopMain.main()` 入口，终点是状态项有图标或回退文字、且处于可见状态后的第一次 AppKit 窗口刷新。macOS 26 由控制中心托管图标，应用内只能测到提交显示的时刻。启动测试仍单独检查窗口层级或控制中心场景。
+
+CI 首轮启动会打印该区间的毫秒数，并把进程号和起止单调时钟读数（纳秒）保存在 `build/startup-diagnostics/status-item.txt`。检查这份文件里只有本次 PID 的一行，并在 macOS 15 和 26 上对照 Instruments。主线程卡顿仍按单次停顿判定，启动总耗时可以超过两秒。发布插件使用的旧版宿主允许缺少此文件。
+
 `launch-smoke.sh` 保留原先首次启动与下载安装的 2 秒主线程门槛。`build/startup-diagnostics` 保存各自原始 HangLog、完整 Pop 系统日志、源码 SHA、系统/架构和 App 签名信息，CI 与签名发行流程即使失败也上传 artifact。日志命令超时或失败会记在 metadata 中，不能把不完整证据当通过。
 
 测试额外设置 `POP_STARTUP_TRACE=1`，以单调时钟记录每个插件的装载、目录状态统计、控制器初始化及启动阶段；正常使用不启用。若首次启动门槛失败，原结果仍失败，再单独启动一次诊断：收到半秒 stall 信号时以 utility 优先级采样，一次一个、最多三次，整个观察窗口 12 秒。原始与诊断 HangLog、启动时间及采样 PID 分开保存。采样接入会影响时序，因此这次诊断不能用于重判首次门槛，也不能凭一次通过认定瓶颈已修复。
