@@ -300,10 +300,10 @@ jobs:
           scripts/sign-app.sh build/e2e-signed/Pop.app
           info=$(codesign -dvv build/e2e-signed/Pop.app 2>&1)
           echo "$info" | grep -E "^(Authority|Timestamp)=|flags=" || true
-          echo "$info" | grep -q "Authority=Pop CI Test" || { echo "$info"; echo "没有用证书签名"; exit 1; }
-          echo "$info" | grep -q "flags=.*runtime" || { echo "$info"; echo "没有开 Hardened Runtime"; exit 1; }
-          codesign -d --entitlements - --xml build/e2e-signed/Pop.app 2>/dev/null | grep -q "allow-jit" \
-            || { echo "签名里没有 allow-jit"; exit 1; }
+          grep -q "Authority=Pop CI Test" <<< "$info" || { echo "$info"; echo "没有用证书签名"; exit 1; }
+          grep -q "flags=.*runtime" <<< "$info" || { echo "$info"; echo "没有开 Hardened Runtime"; exit 1; }
+          entitlements=$(codesign -d --entitlements - --xml build/e2e-signed/Pop.app 2>/dev/null)
+          grep -q "allow-jit" <<< "$entitlements" || { echo "签名里没有 allow-jit"; exit 1; }
 
           scripts/launch-smoke.sh build/e2e-signed/Pop.app
           scripts/update-e2e.sh build/e2e-signed/Pop.app
