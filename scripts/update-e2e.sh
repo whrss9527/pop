@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # 端到端测试一键更新：用本地 HTTP 服务器假装 GitHub 发布了 9.9.9，启动 Pop，让它自动检查、下载、校验、替换并重新启动。
-# 依次测三种情况：
+# 依次测四种情况：
 #   1. 校验和不对：拒绝安装，程序不变；
 #   2. 当前版本用证书签名、新版本却是本地签名（设置了 CODESIGN_IDENTITY 时才测）：拒绝安装；
-#   3. 正常的新版本：替换成 9.9.9 并重新启动。
+#   3. 正常的新版本：替换成 9.9.9 并重新启动；
+#   4. 插件源不可达：确认新实例启动后再检查插件位置。
 # 新版本和发布流程一样用 scripts/sign-app.sh 签名（设置了 CODESIGN_IDENTITY 时用证书）。
 #
 # 用法：scripts/update-e2e.sh <Pop.app>（测试通过后它会变成 9.9.9，请传一份拷贝进来）
@@ -18,6 +19,7 @@ FEED="$WORK/feed"
 mkdir -p "$FEED"
 SERVER_PID=""
 START=""
+NEW_PID=""
 DOMAIN="io.github.whrss9527.pop.update-test.$(uuidgen)"
 PLUGIN_DATA="$WORK/plugin-data"
 RELAUNCH_LOG="$WORK/update-relaunch.log"
@@ -112,14 +114,38 @@ launch_pop() {
 }
 
 wait_for_log() {
-  local pattern="$1" seconds="$2"
+  local pattern="$1" seconds="$2" source="${3:-pop_log}"
   for _ in $(seq 1 "$seconds"); do
-    if pop_log | grep -q "$pattern"; then
+    if "$source" | grep "$pattern" >/dev/null; then
       return 0
     fi
     sleep 1
   done
   return 1
+}
+
+# 只查本轮新进程，避免上一轮同版本、同名实例的插件日志误通过。
+new_log() {
+  pop_log | grep -F "Pop[$NEW_PID:"
+}
+
+wait_for_relaunch() {
+  local deadline=$((SECONDS + 90)) stage="helper_pending"
+  NEW_PID=""
+  while (( SECONDS < deadline )); do
+    stage="$(pop_log | python3 "$ROOT/scripts/update_relaunch_status.py" "$RELAUNCH_LOG" 9.9.9)"
+    case "$stage" in
+      "started pid="*)
+        NEW_PID="${stage#started pid=}"
+        pgrep -x Pop | grep -Fx "$NEW_PID" >/dev/null || fail "已收到启动回执，但新进程已退出（${stage}）"
+        echo "更新重启：$stage"
+        return 0 ;;
+      old_pid_timeout|open_failed*|invalid_new_pid|unexpected_version)
+        fail "重新启动失败（${stage}）" ;;
+    esac
+    sleep 1
+  done
+  fail "未确认本轮新进程启动（${stage}）"
 }
 
 ORIGINAL="$(version_of "$APP")"
@@ -174,18 +200,12 @@ defaults write "$DOMAIN" pop.settings.v1 -data "$SETTINGS_HEX"
 echo "==> 3. 装着插件包的正常更新"
 make_release identity
 launch_pop
-for _ in $(seq 1 90); do
-  if [ "$(version_of "$APP")" = "9.9.9" ] && pop_log | grep -q "Pop 已启动，版本 9.9.9"; then
-    break
-  fi
-  sleep 1
-done
+wait_for_relaunch
 pop_log | grep -E "Pop 更新|Pop 已启动" | tail -20 || true
 [ "$(version_of "$APP")" = "9.9.9" ] || fail "程序没有被替换成 9.9.9"
-pop_log | grep -q "Pop 已启动，版本 9.9.9" || fail "新版本没有重新启动"
-wait_for_log '插件回归 version=9.9.9 zip_loaded=true pending=0' 20 || fail "更新后插件包没有立即可用"
-pop_log | grep -q '已接收预取插件包 zip' || fail "新版本没有使用预取插件包"
-pgrep -x Pop > /dev/null || fail "更新后 Pop 没有在运行"
+wait_for_log '插件回归 version=9.9.9 zip_loaded=true pending=0' 20 new_log || fail "更新后插件包没有立即可用"
+new_log | grep '已接收预取插件包 zip' >/dev/null || fail "新版本没有使用预取插件包"
+pgrep -x Pop | grep -Fx "$NEW_PID" >/dev/null || fail "更新后新进程没有保持运行"
 codesign --verify --deep --strict "$APP" || fail "新程序的签名不完整"
 if xattr "$APP" | grep -q com.apple.quarantine; then
   fail "新程序还带着隔离标记"
@@ -202,9 +222,8 @@ ditto "$BUNDLES/PopZip.bundle" "$PLUGIN_DATA/PluginBundles/PopZip.bundle"
 PLUGIN_SOURCE="http://127.0.0.1:${PORT}/unavailable/"
 make_release identity
 launch_pop
-wait_for_log 'Pop 已启动，版本 9.9.9' 90 || fail "插件源不可达场景中新版本没有重新启动"
-grep -q 'old_pid_exited' "$RELAUNCH_LOG" || fail "辅助进程没有记录旧 PID 退出"
-grep -q 'open_finished status=0' "$RELAUNCH_LOG" || fail "辅助进程没有成功打开新版本"
-wait_for_log '插件回归 version=9.9.9 zip_loaded=false pending=1' 20 || fail "新版本已启动，但插件下载失败时圆盘位置没有保留"
+wait_for_relaunch
+wait_for_log '插件回归 version=9.9.9 zip_loaded=false pending=1' 20 new_log || fail "新版本已启动，但插件下载失败时圆盘位置没有保留"
+pgrep -x Pop | grep -Fx "$NEW_PID" >/dev/null || fail "插件源不可达时新进程没有保持运行"
 [ "$(version_of "$APP")" = "9.9.9" ] || fail "插件下载失败阻止了 App 更新"
 echo "✅ 下载失败时保留正在更新的格子"

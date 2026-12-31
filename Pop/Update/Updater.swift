@@ -334,6 +334,12 @@ enum UpdateLog {
 
     /// 每次启动记一行版本号，CI 的端到端测试靠它确认新版本已经跑起来了
     static func launched(version: String) {
-        logger.notice("Pop 已启动，版本 \(version, privacy: .public)")
+        // open 返回成功还不能证明新实例已运行。只记录数字，不把环境变量原文写到公开日志。
+        let process = ProcessInfo.processInfo
+        if let raw = process.environment["POP_UPDATE_RELAUNCH_HELPER_PID"], let helper = Int32(raw), helper > 0 {
+            logger.notice("Pop 已启动，版本 \(version, privacy: .public) relaunch_helper_pid=\(helper, privacy: .public) new_pid=\(process.processIdentifier, privacy: .public)")
+        } else {
+            logger.notice("Pop 已启动，版本 \(version, privacy: .public)")
+        }
     }
 }
