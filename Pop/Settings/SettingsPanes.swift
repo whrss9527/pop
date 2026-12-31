@@ -8,6 +8,7 @@ import UniformTypeIdentifiers
 struct GeneralSettingsView: View {
     @EnvironmentObject private var store: SettingsStore
     @EnvironmentObject private var permissions: PermissionMonitor
+    @AppStorage(TriggerPractice.key) private var practice = ""
     @State private var launchAtLogin = LaunchAtLogin.isEnabled
     @State private var learnsUsage = PluginUsage.shared.isLearning
     @State private var launchError: String? = nil
@@ -17,25 +18,9 @@ struct GeneralSettingsView: View {
     var body: some View {
         Form {
             Section("快速上手") {
-                QuickStartRow(number: 1, title: String(localized: "授予辅助功能权限"),
-                              detail: String(localized: "Pop 要靠它识别长按右键、读取选中的内容，所有处理都在本机完成。"))
-                QuickStartRow(number: 2, title: String(localized: "按住右键，不要松开"),
-                              detail: triggerHint)
-                QuickStartRow(number: 3, title: String(localized: "菜单栏里的 ◎ 就是 Pop"),
-                              detail: String(localized: "点它可以打开设置、暂停或退出。菜单栏图标太多时可能被刘海挡住；macOS 26 也可能在「系统设置 → 菜单栏」里把它隐藏了。找不到图标时，再次打开 Pop 应用就会弹出这个窗口。"))
-            }
-
-            Section("权限") {
                 HStack(spacing: 10) {
-                    Image(systemName: permissionSymbol)
-                        .foregroundStyle(permissionReady ? Color.green : Color.orange)
-                        .font(.title3)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(permissionTitle)
-                        Text(permissionDetail)
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
+                    QuickStartRow(number: 1, title: permissionTitle, detail: permissionDetail,
+                                  needsAttention: !permissions.isTrusted || !permissions.isTriggerRunning)
                     Spacer()
                     if !permissions.isTrusted {
                         Button("去授权") {
@@ -51,23 +36,29 @@ struct GeneralSettingsView: View {
                         }
                     }
                 }
-                // App Store 版：在访达里选中的文件，要先允许 Pop 访问所在的文件夹才读得了（见 FolderAccess）
-                if Distribution.isAppStore {
-                    FolderAccessRow()
-                }
-                // App Store 版的签名不会变，也不能在沙盒里清除授权记录
-                if !permissions.isTrusted && !Distribution.isAppStore {
-                    HStack(alignment: .firstTextBaseline, spacing: 10) {
-                        Text("列表里已经有 Pop、开关也打开了，但还是不生效？多半是更新后签名变了：先清除旧的授权记录，再授权一次。")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                        Spacer()
-                        Button("清除旧的授权记录") {
-                            Task {
-                                _ = await Permissions.resetAccessibility()
-                                Permissions.requestAccessibility()
-                                Permissions.openAccessibilitySettings()
+                practiceRow
+                QuickStartRow(number: 3, title: String(localized: "菜单栏里的 ◎ 就是 Pop"),
+                              detail: String(localized: "点它可以打开设置、暂停或退出。菜单栏图标太多时可能被刘海挡住；macOS 26 也可能在「系统设置 → 菜单栏」里把它隐藏了。找不到图标时，再次打开 Pop 应用就会弹出这个窗口。"))
+            }
+
+            if Distribution.isAppStore || !permissions.isTrusted {
+                Section("权限") {
+                    // App Store 版：在访达里选中的文件，要先允许 Pop 访问所在的文件夹才读得了（见 FolderAccess）
+                    if Distribution.isAppStore {
+                        FolderAccessRow()
+                    } else {
+                        HStack(alignment: .firstTextBaseline, spacing: 10) {
+                            Text("列表里已经有 Pop、开关也打开了，但还是不生效？多半是更新后签名变了：先清除旧的授权记录，再授权一次。")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                            Spacer()
+                            Button("清除旧的授权记录") {
+                                Task {
+                                    _ = await Permissions.resetAccessibility()
+                                    Permissions.requestAccessibility()
+                                    Permissions.openAccessibilitySettings()
+                                }
                             }
                         }
                     }
@@ -213,14 +204,6 @@ extension GeneralSettingsView {
         }
     }
 
-    private var permissionReady: Bool {
-        permissions.isTrusted && permissions.isTriggerRunning
-    }
-
-    private var permissionSymbol: String {
-        permissionReady ? "checkmark.seal.fill" : "exclamationmark.triangle.fill"
-    }
-
     private var permissionTitle: String {
         if !permissions.isTrusted { return String(localized: "需要辅助功能权限") }
         return permissions.isTriggerRunning ? String(localized: "已获得辅助功能权限，Pop 已就绪") : String(localized: "已授权，但鼠标拦截还没生效")
@@ -239,21 +222,39 @@ extension GeneralSettingsView {
         return String(localized: "所有处理都在本机完成。")
     }
 
-    private var triggerHint: String {
+    private var practiceRow: some View {
         let trigger = store.settings.trigger
-        switch trigger.mode {
-        case .longPressRight:
-            let ms = Int((trigger.holdDuration * 1000).rounded())
-            let ring = trigger.keepsRingOpen
-                ? String(localized: "往要用的功能方向一划再松开，或者松开后再点选")
-                : String(localized: "按住不放往要用的功能方向一划再松开即可，在圆心松开就关闭")
-            return String(localized: "按住鼠标右键约 \(ms) 毫秒：选中了外文会直接翻译；其他情况弹出圆盘，\(ring)。普通点一下右键仍然是系统菜单。")
-        case .modifierRightClick:
-            return String(localized: "按住 \(trigger.modifier.title) 再点鼠标右键唤起 Pop。")
-        case .middleClick:
-            return String(localized: "点击鼠标中键唤起 Pop。")
-        case .disabled:
-            return trigger.hotKey == .none ? String(localized: "鼠标唤起已关闭，可以在下面设置一个键盘快捷键。") : String(localized: "用键盘快捷键 \(trigger.hotKey.title) 唤起 Pop。")
+        let demo = Localization.isChinese ? "https://whrss.com/zh/pop/" : "https://whrss.com/pop/"
+        return VStack(alignment: .leading, spacing: 7) {
+            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                QuickStartRow(number: 2, title: String(localized: "试着唤起 Pop"), detail: trigger.practiceHint)
+                Spacer()
+                if practice == TriggerPractice.completed.rawValue {
+                    Label("已完成", systemImage: "checkmark.circle.fill")
+                        .foregroundStyle(.green)
+                        .fixedSize()
+                }
+                if let url = URL(string: demo) {
+                    Link("在线试玩", destination: url)
+                        .fixedSize()
+                }
+            }
+            HStack(spacing: 10) {
+                ForEach(PracticeSample.allCases, id: \.self) { sample in
+                    PracticeText(sample: sample, mode: trigger.mode)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 32)
+                        .background(.quaternary, in: RoundedRectangle(cornerRadius: 7))
+                }
+            }
+            .padding(.leading, 30)
+            if practice == TriggerPractice.missed.rawValue, trigger.mode != .disabled,
+               permissions.isTrusted, permissions.isTriggerRunning {
+                Text("刚才没有唤起 Pop，请按上面的提示再试一次。")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .padding(.leading, 30)
+            }
         }
     }
 }
@@ -302,6 +303,7 @@ private struct QuickStartRow: View {
     let number: Int
     let title: String
     let detail: String
+    var needsAttention = false
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 10) {
@@ -309,7 +311,7 @@ private struct QuickStartRow: View {
                 .font(.system(size: 12, weight: .bold))
                 .foregroundStyle(.white)
                 .frame(width: 20, height: 20)
-                .background(Circle().fill(Color.accentColor))
+                .background(Circle().fill(needsAttention ? Color.orange : Color.accentColor))
             VStack(alignment: .leading, spacing: 2) {
                 Text(title)
                     .fontWeight(.medium)

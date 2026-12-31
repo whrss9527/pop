@@ -1575,7 +1575,16 @@
 "%lld 条常用短语" = "%lld snippets";
 "%lld 个自己写的插件" = "%lld of your plugins";
 
+/* TriggerPractice.swift */
+"选中下面的英文或算式，按住右键 %@ 秒。短按仍会打开系统菜单。" = "Select the text or equation below and hold the right mouse button for %@ seconds. A short click still opens the context menu.";
+"选中下面的英文或算式，按住 %@ 再点右键。" = "Select the text or equation below, then hold %@ and right-click.";
+"选中下面的英文或算式，点击鼠标中键。" = "Select the text or equation below and click the middle mouse button.";
+"选中下面的英文或算式，按 %@。" = "Select the text or equation below, then press %@.";
+
 /* SettingsPanes.swift */
+"试着唤起 Pop" = "Try opening Pop";
+"刚才没有唤起 Pop，请按上面的提示再试一次。" = "Pop didn’t open. Follow the instructions above and try again.";
+"在线试玩" = "Try online";
 "快速上手" = "Getting Started";
 "授予辅助功能权限" = "Grant Accessibility permission";
 "Pop 要靠它识别长按右键、读取选中的内容，所有处理都在本机完成。" = "Pop needs it to detect a right-button hold and read the selection. Everything is processed on this Mac.";

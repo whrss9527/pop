@@ -111,7 +111,7 @@ final class AppController {
         case .run(let pluginID, let text, let files):
             coordinator.runFromLink(pluginID: pluginID, text: text, files: files)
         case .ring:
-            coordinator.activateFromHotKey()
+            coordinator.activateFromHotKey(fromLink: true)
         case .clipboard:
             coordinator.showClipboardHistoryFromHotKey()
         case .settings(let tab):
@@ -323,6 +323,7 @@ final class AppController {
         // 菜单栏图标也可能被刘海或其他图标挤掉，不弹窗的话用户会以为什么都没发生。
         let defaults = UserDefaults.standard
         let isFirstLaunch = !defaults.bool(forKey: Self.launchedBeforeKey)
+        if isFirstLaunch { TriggerPractice.startFirstLaunch(in: defaults) }
         defaults.set(true, forKey: Self.launchedBeforeKey)
         if isFirstLaunch || !permissions.isTrusted {
             settingsWindow.show(tab: .general)

@@ -12,6 +12,7 @@
   <p><a href="README.md">English</a> · <b>简体中文</b></p>
   <p>
     <a href="https://github.com/whrss9527/pop/releases"><b>下载</b></a> ·
+    <a href="https://whrss.com/zh/pop/">在线试玩</a> ·
     <a href="CHANGELOG.md">更新日志</a> ·
     <a href="plugins/README.md">插件库</a>
   </p>

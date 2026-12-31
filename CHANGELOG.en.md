@@ -2,6 +2,10 @@
 
 English notes start with 0.74.0. Earlier versions are only in [CHANGELOG.md](CHANGELOG.md) (Chinese).
 
+## Unreleased
+
+- Select the sample text or equation in Settings → General to practice opening Pop. A checkmark confirms your first success. You can also try the online demo.
+
 ## 0.75.0 (2026-12-27)
 
 - Switch between translation and dictionary with ⌘D. Browse local definitions by part of speech, sense and example. Looking up a word directly leaves translation engines idle.

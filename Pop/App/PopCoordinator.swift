@@ -63,8 +63,8 @@ final class PopCoordinator: MouseTriggerDelegate {
         /// 这次按住期间收到的拖动事件数（写进日志，排查手势问题用）
         var dragCount = 0
         var content: ClassifiedContent?
-        /// 内容是 pop:// 链接带来的，不是在前台 App 里选中的：没有原文可以替换
-        var fromLink = false
+        /// 链接和练习区提供的内容是只读的，不能从前台 App 再读格式或替换原文。
+        var readOnlyContent = false
         /// 链接触发的执行在内容读取完成后确认，与原文替换能力分开记录。
         var needsLinkConfirmation = false
         var ring: RingViewModel?
@@ -121,7 +121,18 @@ final class PopCoordinator: MouseTriggerDelegate {
         return true
     }
 
+    /// 本机手势日志只记首次尝试和补做成功，不记录示例选区。
+    static func recordTrigger(activated: Bool) {
+        switch TriggerPractice.record(activated: activated) {
+        case .firstMiss: log.notice("首次唤起：练习区未触发")
+        case .firstSuccess: log.notice("首次唤起：成功")
+        case .retrySuccess: log.notice("首次唤起：重试成功")
+        case nil: break
+        }
+    }
+
     func mouseTriggerDidActivate(at location: CGPoint) {
+        Self.recordTrigger(activated: true)
         let anchor = Self.appKitPoint(location)
         Self.log.notice("唤起：按下点 \(Int(anchor.x), privacy: .public), \(Int(anchor.y), privacy: .public)")
         begin(at: anchor, buttonHeld: true, closesOnRelease: settingsStore.settings.trigger.closesRingOnRelease)
@@ -186,13 +197,16 @@ final class PopCoordinator: MouseTriggerDelegate {
     }
 
     /// 键盘快捷键唤起：再按一次关闭
-    func activateFromHotKey() {
+    func activateFromHotKey(fromLink: Bool = false) {
         if overlay.isVisible || session != nil {
             endSession()
             return
         }
         guard !isPaused else { return }
-        begin(at: NSEvent.mouseLocation, buttonHeld: false)
+        if !fromLink, settingsStore.settings.trigger.mode == .disabled {
+            Self.recordTrigger(activated: true)
+        }
+        begin(at: NSEvent.mouseLocation, buttonHeld: false, fromLink: fromLink)
     }
 
     /// 功能的快捷键：读取选中的内容后直接执行这个功能，不弹圆盘。
@@ -233,7 +247,7 @@ final class PopCoordinator: MouseTriggerDelegate {
         // 问之前先记下前台 App：弹出确认框时 Pop 会到前台
         let app = NSWorkspace.shared.frontmostApplication
         session = Session(anchor: anchor, pid: app?.processIdentifier, sourceAppName: app?.localizedName,
-                          bundleID: app?.bundleIdentifier, buttonHeld: false, content: content, fromLink: true,
+                          bundleID: app?.bundleIdentifier, buttonHeld: false, content: content, readOnlyContent: true,
                           needsLinkConfirmation: true)
         run(pluginID)
     }
@@ -445,13 +459,22 @@ final class PopCoordinator: MouseTriggerDelegate {
 
     // MARK: - 流程
 
-    private func begin(at anchor: CGPoint, buttonHeld: Bool, closesOnRelease: Bool = false) {
+    private func begin(at anchor: CGPoint, buttonHeld: Bool, closesOnRelease: Bool = false, fromLink: Bool = false) {
         endSession()
         let app = NSWorkspace.shared.frontmostApplication
         let pid = app?.processIdentifier
         let newSession = Session(anchor: anchor, pid: pid, sourceAppName: app?.localizedName, bundleID: app?.bundleIdentifier,
                                  buttonHeld: buttonHeld, closesOnRelease: closesOnRelease)
         session = newSession
+        // 只读示例直接走现有分类和直达规则。SelectionReader 仍不读取 Pop 自己的选区。
+        if !fromLink, pid == ProcessInfo.processInfo.processIdentifier,
+           let text = PracticeTextView.selectedText(at: buttonHeld ? anchor : nil) {
+            let content = ContentClassifier.classify(.text(text))
+            session?.content = content
+            session?.readOnlyContent = true
+            route(content)
+            return
+        }
         let sessionID = newSession.id
 
         // 读取比较慢（比如什么都没选中，要等剪贴板超时）时先亮出圆盘，给即时反馈；
@@ -589,9 +612,9 @@ final class PopCoordinator: MouseTriggerDelegate {
         }
         let pid = current.pid
         let reader = self.reader
-        // 链接带来的文字不是前台 App 里选中的，不去读那边的格式
+        // 链接和练习区的文字不去前台 App 里读格式
         var readRich: (() async -> RichSelection?)? = nil
-        if !current.fromLink {
+        if !current.readOnlyContent {
             readRich = { await reader.readRich(pid: pid) }
         }
         let context = PluginContext(settings: settingsStore.settings,
@@ -620,8 +643,8 @@ final class PopCoordinator: MouseTriggerDelegate {
                 overlay.hide()
             }
         case .card(var card):
-            if current.fromLink {
-                // 链接带来的文字不在哪个 App 里，没有原文可以替换
+            if current.readOnlyContent {
+                // 链接和练习区没有可替换的原文
                 card.replaceText = nil
                 card.rowsReplaceable = false
             }
@@ -658,11 +681,7 @@ final class PopCoordinator: MouseTriggerDelegate {
                                                         isRepeat: event.isARepeat) ?? false
                              })
         case .replace(let text):
-            if current.fromLink {
-                copy(text)
-            } else {
-                replaceSelection(with: text)
-            }
+            replaceSelection(with: text)
         case .showAllPlugins:
             presentChooser()
         case .showClipboardHistory:
@@ -1668,6 +1687,11 @@ final class PopCoordinator: MouseTriggerDelegate {
     }
 
     private func replaceSelection(with text: String) {
+        // 插件直接返回替换结果和卡片按钮都从这里走，练习时不能给别的输入框发粘贴。
+        if session?.readOnlyContent == true {
+            copy(text)
+            return
+        }
         endSession()
         Paster.replaceSelection(with: text)
     }
@@ -1722,7 +1746,7 @@ final class PopCoordinator: MouseTriggerDelegate {
 
     /// 在前台 App 里选中了一段文字，才能把结果写回去替换它
     private static func canReplace(_ current: Session) -> Bool {
-        guard !current.fromLink, case .text = current.content?.selection else { return false }
+        guard !current.readOnlyContent, case .text = current.content?.selection else { return false }
         return true
     }
 

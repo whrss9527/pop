@@ -9,6 +9,14 @@ final class RouterTests: XCTestCase {
         Router.decide(ContentClassifier.classify(.text(text)), settings: settings, catalog: catalog ?? self.catalog)
     }
 
+    func testPracticeSamplesFollowTheNormalRoutingRules() {
+        XCTAssertEqual(decide(PracticeSample.english.rawValue), .direct(pluginID: BuiltinPluginID.translate))
+        XCTAssertEqual(decide(PracticeSample.math.rawValue), .direct(pluginID: BuiltinPluginID.calculate))
+        var settings = AppSettings()
+        settings.translation.foreignTarget = "en"
+        XCTAssertEqual(decide(PracticeSample.english.rawValue, settings: settings), .ring)
+    }
+
     func testDefaultRules() {
         XCTAssertEqual(decide("Good morning, everyone"), .direct(pluginID: BuiltinPluginID.translate))
         XCTAssertEqual(decide("1 + 2 * 3"), .direct(pluginID: BuiltinPluginID.calculate))

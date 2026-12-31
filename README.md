@@ -12,6 +12,7 @@
   <p><b>English</b> · <a href="README.zh-CN.md">简体中文</a></p>
   <p>
     <a href="https://github.com/whrss9527/pop/releases"><b>Download</b></a> ·
+    <a href="https://whrss.com/pop/">Try online</a> ·
     <a href="CHANGELOG.md">Changelog</a> ·
     <a href="plugins/README.md">Plugin library</a>
   </p>
