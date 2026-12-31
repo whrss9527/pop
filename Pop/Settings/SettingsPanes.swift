@@ -1294,6 +1294,11 @@ struct SyncSettingsView: View {
         alert.addButton(withTitle: String(localized: "导入"))
         alert.addButton(withTitle: String(localized: "取消"))
         guard alert.runModal() == .alertFirstButtonReturn else { return }
+        // 用户确认期间可能启动了新版 Pop。先确认本机设置可写，再替换任何插件。
+        store.update { settings in
+            settings = backup.settings
+        }
+        guard !store.isReadOnly else { return }
         var failed: [String] = []
         for manifest in backup.plugins {
             do {
@@ -1301,9 +1306,6 @@ struct SyncSettingsView: View {
             } catch {
                 failed.append(manifest.name)
             }
-        }
-        store.update { settings in
-            settings = backup.settings
         }
         backupMessage = failed.isEmpty ? String(localized: "已导入") : String(localized: "已导入，但这些插件没能保存：\(failed.joinedAsList())")
     }

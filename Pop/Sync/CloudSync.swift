@@ -188,7 +188,7 @@ final class CloudSync: ObservableObject {
     }
 
     private func reconcileSettings(_ store: NSUbiquitousKeyValueStore) {
-        guard isEnabled, !settingsStore.isReadOnly else { return }
+        guard isEnabled, settingsStore.canWriteSettings() else { return }
         do {
             let (action, remote) = try SyncResolver.resolve(local: settingsStore.settings,
                                                             remoteValue: store.object(forKey: Self.settingsKey))
@@ -263,7 +263,7 @@ final class CloudSync: ObservableObject {
     private func pushSettings() {
         guard let store, isEnabled else { return }
         let envelope = SyncEnvelope(device: Self.deviceName, settings: settingsStore.settings)
-        guard let data = try? JSONEncoder().encode(envelope) else { return }
+        guard let data = try? JSONEncoder().encode(envelope), settingsStore.canWriteSettings() else { return }
         store.set(data, forKey: Self.settingsKey)
         _ = store.synchronize()
         lastRemoteDevice = envelope.device
@@ -281,7 +281,7 @@ final class CloudSync: ObservableObject {
 
     private func markSynced() {
         // 单独同步了插件，不能把受阻的设置也标记为已同步。
-        guard settingsWarning == nil else { return }
+        guard settingsWarning == nil, !settingsStore.isReadOnly else { return }
         let now = Date()
         lastSyncDate = now
         UserDefaults.standard.set(now, forKey: Self.lastSyncKey)

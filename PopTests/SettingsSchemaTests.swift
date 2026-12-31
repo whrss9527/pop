@@ -1,3 +1,4 @@
+import Combine
 import XCTest
 @testable import Pop
 
@@ -114,6 +115,49 @@ final class SettingsSchemaTests: XCTestCase {
             XCTAssertTrue(store.isReadOnly)
             store.applyRemote(sample())
             XCTAssertEqual(defaults.object(forKey: "settings") as? NSObject, badValue)
+        }
+    }
+
+    @MainActor
+    func testExternalUpgradeWhileRunningBlocksEveryWriteAndUpload() async throws {
+        let suite = "pop.tests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let initial = sample()
+        var newer = try object(JSONEncoder().encode(initial))
+        newer["schema"] = AppSettings.currentSchema + 1
+        newer["newFeature"] = true
+        let original = try data(newer)
+        enum Operation: CaseIterable { case edit, reset, remote, delayedUpload, duringEdit }
+        for operation in Operation.allCases {
+            defaults.set(try JSONEncoder().encode(initial), forKey: "settings")
+            let store = SettingsStore(defaults: defaults, storageKey: "settings")
+            XCTAssertFalse(store.isReadOnly)
+            var changes: [AppSettings] = []
+            let subscription = store.localChanges.sink { changes.append($0) }
+            defer { subscription.cancel() }
+            if operation != .duringEdit {
+                defaults.set(original, forKey: "settings")
+            }
+            switch operation {
+            case .edit:
+                store.update { $0.searchEngine = .bing }
+            case .reset:
+                store.resetToDefaults()
+            case .remote:
+                store.applyRemote(AppSettings())
+            case .delayedUpload:
+                XCTAssertFalse(store.canWriteSettings())
+            case .duringEdit:
+                store.update {
+                    $0.searchEngine = .bing
+                    defaults.set(original, forKey: "settings")
+                }
+            }
+            XCTAssertTrue(store.isReadOnly, "\(operation)")
+            XCTAssertEqual(store.settings, initial, "\(operation)")
+            XCTAssertEqual(defaults.data(forKey: "settings"), original, "\(operation)")
+            XCTAssertTrue(changes.isEmpty, "\(operation)")
         }
     }
 
