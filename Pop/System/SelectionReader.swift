@@ -3,7 +3,7 @@ import ApplicationServices
 import Carbon.HIToolbox
 import os
 
-/// 读取前台 App 里选中的内容，按以下顺序兜底：
+/// 读取目标 App 里选中的内容，按以下顺序兜底：
 /// 1. 辅助功能接口直接读选中文字：原生 App 又快又准，不碰剪贴板；
 /// 2. 通过辅助功能找到菜单栏里 ⌘C 对应的「拷贝」菜单项并点它：菜单项是灰的就说明什么都没选中；
 /// 3. 前两者都走不通时模拟按 ⌘C（临时静音系统提示音）。
@@ -13,6 +13,7 @@ import os
 final class SelectionReader: @unchecked Sendable {
     private let queue = DispatchQueue(label: "io.github.whrss9527.pop.selection", qos: .userInitiated)
     private static let log = Logger(subsystem: Bundle.main.bundleIdentifier ?? "Pop", category: "selection")
+    private static let gestureLog = Logger(subsystem: Bundle.main.bundleIdentifier ?? "Pop", category: "gesture")
     /// 后台请主线程静音时最多等多久；等不到就不静音
     private static let muteWait: TimeInterval = 0.2
     /// 触发拷贝后等待剪贴板变化的最长时间
@@ -27,11 +28,36 @@ final class SelectionReader: @unchecked Sendable {
     /// 演示模式（CI 截图）不去读别的 App：不碰剪贴板，也不会弹出授权提示
     private static let skipsReading = ProcessInfo.processInfo.environment["POP_DEMO"] == "1"
 
-    func read(pid: pid_t?) async -> SelectionContent {
+    /// 只传递命中结果，不在主线程访问元素属性。坐标直接取自 CGEvent，不做 AppKit 翻转。
+    struct Hit: @unchecked Sendable {
+        let pid: pid_t
+        let element: AXUIElement
+    }
+
+    private let hitQueue = DispatchQueue(label: "io.github.whrss9527.pop.hit-test", qos: .userInitiated)
+
+    func hitTest(at point: CGPoint) async -> Hit? {
+        guard !Self.skipsReading else { return nil }
+        return await withCheckedContinuation { continuation in
+            hitQueue.async {
+                var element: AXUIElement?
+                var pid: pid_t = 0
+                guard AXUIElementCopyElementAtPosition(AXUIElementCreateSystemWide(), Float(point.x), Float(point.y),
+                                                       &element) == .success,
+                      let element, AXUIElementGetPid(element, &pid) == .success, pid > 0 else {
+                    continuation.resume(returning: nil)
+                    return
+                }
+                continuation.resume(returning: Hit(pid: pid, element: element))
+            }
+        }
+    }
+
+    func read(pid: pid_t?, backgroundHit: Hit? = nil) async -> SelectionContent {
         guard !Self.skipsReading, let pid, pid != ProcessInfo.processInfo.processIdentifier else { return .none }
         return await withCheckedContinuation { continuation in
             queue.async {
-                continuation.resume(returning: self.readSync(pid: pid))
+                continuation.resume(returning: self.readSync(pid: pid, backgroundHit: backgroundHit))
             }
         }
     }
@@ -49,23 +75,32 @@ final class SelectionReader: @unchecked Sendable {
 
     // MARK: - 读取流程
 
-    private enum AXSelection {
-        case text(String)
-        case empty
-        case unavailable
-    }
-
-    private func readSync(pid: pid_t) -> SelectionContent {
-        let axResult = accessibilitySelection()
-        if case .text(let text) = axResult {
+    private func readSync(pid: pid_t, backgroundHit: Hit?) -> SelectionContent {
+        let app = AXUIElementCreateApplication(pid)
+        let pointer = backgroundHit.map { selection(in: $0.element, pid: pid) }
+        let result = SelectionTarget.read(pointer: pointer) {
+            let root = backgroundHit == nil ? AXUIElementCreateSystemWide() : app
+            guard let focused = axElement(root, kAXFocusedUIElementAttribute) else { return .unavailable }
+            return selection(in: focused, pid: pid)
+        }
+        switch result {
+        case .pointer(let text):
+            Self.gestureLog.notice("读取选区：鼠标下的元素")
             return .text(text)
-        }
-        let copyItem = findCopyMenuItem(in: AXUIElementCreateApplication(pid))
-        // 找不到菜单栏，但辅助功能明确说没有选中文字，就信它，避免无谓的 ⌘C。
-        if copyItem == nil, case .empty = axResult {
+        case .focus(let text):
+            Self.gestureLog.notice("读取选区：目标 App 的焦点元素")
+            return .text(text)
+        case .none:
+            Self.gestureLog.notice("读取选区：空选区或受保护的输入框")
             return .none
+        case .copy(let allowShortcut):
+            let copyItem = findCopyMenuItem(in: app)
+            guard copyItem != nil || allowShortcut else {
+                Self.gestureLog.notice("读取选区：无可用的拷贝菜单，跳过模拟按键")
+                return .none
+            }
+            return copySelection(pid: pid, copyItem: copyItem, read: Self.readContent(from:)) ?? .none
         }
-        return copySelection(copyItem: copyItem) { pasteboard -> SelectionContent? in Self.readContent(from: pasteboard) } ?? .none
     }
 
     /// 带格式地重新拷贝一次选中的内容（HTML、RTF），给「转成 Markdown」用。
@@ -75,14 +110,15 @@ final class SelectionReader: @unchecked Sendable {
         return await withCheckedContinuation { continuation in
             queue.async {
                 let copyItem = self.findCopyMenuItem(in: AXUIElementCreateApplication(pid))
-                continuation.resume(returning: self.copySelection(copyItem: copyItem, read: Self.richContent(from:)))
+                continuation.resume(returning: self.copySelection(pid: pid, copyItem: copyItem, read: Self.richContent(from:)))
             }
         }
     }
 
     /// 点菜单栏里的「拷贝」，找不到菜单栏时模拟 ⌘C，读完剪贴板再还原
-    private func copySelection<T>(copyItem: AXUIElement?, read: (NSPasteboard) -> T?) -> T? {
+    private func copySelection<T>(pid: pid_t, copyItem: AXUIElement?, read: (NSPasteboard) -> T?) -> T? {
         if let copyItem {
+            Self.gestureLog.notice("读取选区：目标 App 的拷贝菜单")
             // 「拷贝」是灰的：确定没有选中任何东西，也就不用碰剪贴板了。
             guard axBool(copyItem, kAXEnabledAttribute) != false else { return nil }
             return copyThroughPasteboard(muteAlerts: false, read: read) {
@@ -91,17 +127,26 @@ final class SelectionReader: @unchecked Sendable {
         }
         return copyThroughPasteboard(muteAlerts: true, read: read) {
             KeySimulator.waitForModifierRelease(timeout: 0.5)
+            guard let focused = self.axElement(AXUIElementCreateSystemWide(), kAXFocusedApplicationAttribute),
+                  self.belongsToApp(focused, pid: pid) else {
+                Self.gestureLog.notice("读取选区：焦点已变，跳过模拟按键")
+                return false
+            }
+            Self.gestureLog.notice("读取选区：模拟 ⌘C")
             KeySimulator.pressCommand(kVK_ANSI_C)
             return true
         }
     }
 
-    private func accessibilitySelection() -> AXSelection {
-        let system = AXUIElementCreateSystemWide()
-        guard let focused = axElement(system, kAXFocusedUIElementAttribute),
-              let text = axValue(focused, kAXSelectedTextAttribute) as? String else {
-            return .unavailable
-        }
+    private func belongsToApp(_ element: AXUIElement, pid: pid_t) -> Bool {
+        var owner: pid_t = 0
+        return AXUIElementGetPid(element, &owner) == .success && owner == pid
+    }
+
+    private func selection(in element: AXUIElement, pid: pid_t) -> SelectionTarget.Selection {
+        guard belongsToApp(element, pid: pid) else { return .unavailable }
+        guard axString(element, kAXSubroleAttribute) != kAXSecureTextFieldSubrole else { return .secure }
+        guard let text = axValue(element, kAXSelectedTextAttribute) as? String else { return .unavailable }
         return text.isEmpty ? .empty : .text(text)
     }
 

@@ -5,7 +5,7 @@ import os
 @MainActor
 protocol MouseTriggerDelegate: AnyObject {
     /// 即将开始一次唤起；返回 false 时这次按压原样交给系统（比如当前 App 在排除名单里）。
-    func mouseTriggerShouldBegin() -> Bool
+    func mouseTriggerShouldBegin(at location: CGPoint) async -> Bool
     /// 唤起成功。坐标是 Quartz 全局坐标（主屏左上角为原点）。
     func mouseTriggerDidActivate(at location: CGPoint)
     /// 唤起后按住拖动
@@ -53,9 +53,9 @@ final class MouseTrigger {
         // 这两个闭包在拦截的线程上调用
         let core = MouseTriggerCore(
             configuration: configuration,
-            shouldBegin: { @Sendable [weak self] in
-                EventTapThread.askMain(fallback: false) { [weak self] in
-                    self?.delegate?.mouseTriggerShouldBegin() == true
+            shouldBegin: { @Sendable [weak self] location in
+                EventTapThread.askMainAsync(fallback: false) { [weak self] in
+                    await self?.delegate?.mouseTriggerShouldBegin(at: location) == true
                 }
             },
             deliver: { @Sendable [weak self] signal in
@@ -145,7 +145,7 @@ final class MouseTriggerCore: @unchecked Sendable {
     private var isStopped = false
 
     /// 要不要接手这次按压（可能要等主线程，等不到当作不要）
-    private let shouldBegin: () -> Bool
+    private let shouldBegin: (CGPoint) -> Bool
     /// 交给主线程的事，在锁里调用，不能等
     private let deliver: (MouseTriggerSignal) -> Void
     /// 补发事件
@@ -156,7 +156,7 @@ final class MouseTriggerCore: @unchecked Sendable {
     private let isPressed: (CGMouseButton) -> Bool
 
     init(configuration: MouseTriggerConfiguration,
-         shouldBegin: @escaping () -> Bool,
+         shouldBegin: @escaping (CGPoint) -> Bool,
          deliver: @escaping (MouseTriggerSignal) -> Void,
          post: @escaping ([CGEvent]) -> Void = MouseTriggerCore.replay,
          startTimer: @escaping (TimeInterval, @escaping () -> Void) -> () -> Void = MouseTriggerCore.dispatchTimer(after:fire:),
@@ -241,7 +241,7 @@ final class MouseTriggerCore: @unchecked Sendable {
         if type == .rightMouseDown {
             let pressedAt = ProcessInfo.processInfo.systemUptime
             guard let generation = beginPress(ifCurrent: generation) else { return false }
-            guard shouldBegin(), let down = event.copy() else {
+            guard shouldBegin(event.location), let down = event.copy() else {
                 withLock { if gestureGeneration == generation { state = .passthrough } }
                 return false
             }
@@ -302,7 +302,7 @@ final class MouseTriggerCore: @unchecked Sendable {
         if type == .rightMouseDown {
             guard let generation = beginPress(ifCurrent: generation) else { return false }
             // 没按着修饰键的右键不问主线程，马上放过
-            guard event.flags.contains(modifier.eventFlag), shouldBegin() else { return false }
+            guard event.flags.contains(modifier.eventFlag), shouldBegin(event.location) else { return false }
             return activate(at: event.location, generation: generation)
         }
         return withLock {
@@ -326,7 +326,7 @@ final class MouseTriggerCore: @unchecked Sendable {
         guard event.getIntegerValueField(.mouseEventButtonNumber) == 2 else { return false }
         if type == .otherMouseDown {
             guard let generation = beginPress(ifCurrent: generation) else { return false }
-            guard shouldBegin() else { return false }
+            guard shouldBegin(event.location) else { return false }
             return activate(at: event.location, generation: generation)
         }
         return withLock {

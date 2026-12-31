@@ -108,7 +108,7 @@ enum OverlayDemo {
             // 真实的手势：按住右键唤起（什么都没选中），拖到正上方的格子，再拖到左下方的「剪贴板」，松开
             await pause(1.0 * unit)
             step("press")
-            if coordinator.mouseTriggerShouldBegin() {
+            if await coordinator.mouseTriggerShouldBegin(at: quartz(center)) {
                 coordinator.mouseTriggerDidActivate(at: quartz(center))
             }
 

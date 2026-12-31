@@ -120,6 +120,21 @@ final class EventTapThread: @unchecked Sendable {
         }
         return answer.wait(timeout: timeout) ?? fallback
     }
+
+    /// 鼠标排除名单异步查询辅助功能，和主线程响应共用一个超时，不拖住系统输入。
+    static func askMainAsync(timeout: TimeInterval = EventTapThread.mainTimeout, fallback: Bool,
+                             _ decide: @escaping @Sendable @MainActor () async -> Bool) -> Bool {
+        let answer = MainAnswer()
+        let task = Task { @MainActor in
+            guard !Task.isCancelled else { return }
+            answer.set(await decide())
+        }
+        guard let value = answer.wait(timeout: timeout) else {
+            task.cancel()
+            return fallback
+        }
+        return value
+    }
 }
 
 /// 拦截线程的 run loop，线程里写、调用 start 的线程上读（读之前等线程发信号）

@@ -24,6 +24,16 @@ final class EventTapThreadTests: XCTestCase {
         XCTAssertLessThan(result.waited, 0.4)
     }
 
+    func testSlowExclusionLookupPassesThePressThrough() async {
+        let accepted = await Task.detached {
+            EventTapThread.askMainAsync(timeout: 0.02, fallback: false) {
+                try? await Task.sleep(nanoseconds: 1_000_000_000)
+                return true
+            }
+        }.value
+        XCTAssertFalse(accepted)
+    }
+
     /// 同步地卡住主线程（在 async 的测试里不能直接等信号、调用 Thread.sleep）
     private func blockMainThread(after signal: DispatchSemaphore, for seconds: TimeInterval) {
         signal.wait()
@@ -37,6 +47,7 @@ final class MouseTriggerTests: XCTestCase {
         var signals: [MouseTriggerSignal] = []
         var posted: [(type: CGEventType, location: CGPoint)] = []
         var asked = 0
+        var askedAt: CGPoint?
         var accepts = true
         var onShouldBegin: (() -> Void)?
         var pressed = true
@@ -52,7 +63,8 @@ final class MouseTriggerTests: XCTestCase {
 
     private func makeCore(_ configuration: MouseTrigger.Configuration = .init(), recorder: Recorder) -> MouseTriggerCore {
         MouseTriggerCore(configuration: configuration,
-                         shouldBegin: {
+                         shouldBegin: { location in
+                             recorder.askedAt = location
                              recorder.asked += 1
                              recorder.onShouldBegin?()
                              return recorder.accepts
@@ -116,6 +128,7 @@ final class MouseTriggerTests: XCTestCase {
             let up: CGEventType = middle ? .otherMouseUp : .rightMouseUp
             let button: CGMouseButton = middle ? .center : .right
             XCTAssertTrue(core.handle(type: down, event: try mouse(down, 10, 20, button: button, flags: .maskAlternate)))
+            XCTAssertEqual(recorder.askedAt, CGPoint(x: 10, y: 20))
             if mode == .longPressRight { recorder.fireTimer() }
             XCTAssertEqual(recorder.signals, [.activate(CGPoint(x: 10, y: 20))])
             XCTAssertTrue(recorder.posted.isEmpty)
@@ -340,6 +353,7 @@ final class MouseTriggerTests: XCTestCase {
             let drag: CGEventType = middle ? .otherMouseDragged : .rightMouseDragged
             let button: CGMouseButton = middle ? .center : .right
             XCTAssertTrue(core.handle(type: down, event: try mouse(down, 10, 20, button: button, flags: .maskAlternate)))
+            XCTAssertEqual(recorder.askedAt, CGPoint(x: 10, y: 20))
             if mode == .longPressRight { recorder.fireTimer() }
             XCTAssertTrue(core.handle(type: drag, event: try mouse(drag, 30, 40, button: button)))
             recorder.recovery[0].fire() // 仍按着：继续等，不提前松开。
@@ -361,6 +375,7 @@ final class MouseTriggerTests: XCTestCase {
             let up: CGEventType = middle ? .otherMouseUp : .rightMouseUp
             let button: CGMouseButton = middle ? .center : .right
             XCTAssertTrue(core.handle(type: down, event: try mouse(down, 10, 20, button: button, flags: .maskAlternate)))
+            XCTAssertEqual(recorder.askedAt, CGPoint(x: 10, y: 20))
             if mode == .longPressRight { recorder.fireTimer() }
             XCTAssertTrue(core.handle(type: up, event: try mouse(up, 30, 40, button: button)))
             XCTAssertTrue(recorder.recovery[0].cancelled)
@@ -403,6 +418,7 @@ final class MouseTriggerTests: XCTestCase {
             XCTAssertTrue(recorder.recovery.isEmpty)
             recorder.onShouldBegin = nil
             XCTAssertTrue(core.handle(type: down, event: try mouse(down, 30, 40, button: button, flags: .maskAlternate)))
+            XCTAssertEqual(recorder.askedAt, CGPoint(x: 10, y: 20))
             if mode == .longPressRight { recorder.fireTimer() }
             XCTAssertEqual(recorder.signals, [.activate(CGPoint(x: 30, y: 40))])
         }

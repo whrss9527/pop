@@ -1,6 +1,6 @@
 import Foundation
 
-/// 从前台 App 读到的原始选中内容。
+/// 从目标 App 读到的原始选中内容。
 enum SelectionContent: Equatable {
     case text(String)
     case files([URL])

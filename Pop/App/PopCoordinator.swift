@@ -47,10 +47,10 @@ final class PopCoordinator: MouseTriggerDelegate {
         let id = UUID()
         /// 原唤起点（AppKit 屏幕坐标）；整次手势保持不变。
         let anchor: CGPoint
-        let pid: pid_t?
-        /// 唤起时前台 App 的名字（收集箱记录来源用）
-        let sourceAppName: String?
-        /// 唤起时前台 App 的 Bundle ID（选用这个 App 专用的圆盘布局）
+        var pid: pid_t?
+        /// 选区来源 App 的名字（收集箱记录来源用）
+        var sourceAppName: String?
+        /// 选区来源 App 的 Bundle ID（选用这个 App 专用的圆盘布局）
         var bundleID: String? = nil
         /// 鼠标键是否还按着：按着时用「划一下再松开」选择，松开后改为点击选择
         var buttonHeld: Bool
@@ -63,8 +63,8 @@ final class PopCoordinator: MouseTriggerDelegate {
         /// 这次按住期间收到的拖动事件数（写进日志，排查手势问题用）
         var dragCount = 0
         var content: ClassifiedContent?
-        /// 内容是 pop:// 链接带来的，不是在前台 App 里选中的：没有原文可以替换
-        var fromLink = false
+        /// 链接提供的内容和后台窗口的选区都不能向前台 App 发 ⌘C / ⌘V。
+        var usesForegroundSelection = true
         /// 链接触发的执行在内容读取完成后确认，与原文替换能力分开记录。
         var needsLinkConfirmation = false
         var ring: RingViewModel?
@@ -105,26 +105,40 @@ final class PopCoordinator: MouseTriggerDelegate {
 
     // MARK: - 唤起入口
 
-    func mouseTriggerShouldBegin() -> Bool {
+    private static func frontApp() -> SelectionTarget.App? {
+        NSWorkspace.shared.frontmostApplication.map {
+            SelectionTarget.App(pid: $0.processIdentifier, bundleID: $0.bundleIdentifier, name: $0.localizedName)
+        }
+    }
+
+    private static func target(front: SelectionTarget.App?, hit: SelectionReader.Hit?) -> SelectionTarget {
+        let pointed = hit.map { hit in
+            let app = NSRunningApplication(processIdentifier: hit.pid)
+            return SelectionTarget.App(pid: hit.pid, bundleID: app?.bundleIdentifier, name: app?.localizedName)
+        }
+        return SelectionTarget(front: front, hit: pointed)
+    }
+
+    func mouseTriggerShouldBegin(at location: CGPoint) async -> Bool {
         // 在卡片上点右键：交给卡片自己处理（比如剪贴板历史的右键菜单）
-        if overlay.mode == .card, overlay.contains(NSEvent.mouseLocation) {
+        if overlay.mode == .card, overlay.contains(Self.appKitPoint(location)) {
             return false
         }
         if overlay.isVisible || session != nil {
             endSession()
         }
         guard !isPaused else { return false }
-        if let bundleID = NSWorkspace.shared.frontmostApplication?.bundleIdentifier,
-           settingsStore.settings.trigger.excludedBundleIDs.contains(bundleID) {
-            return false
-        }
-        return true
+        // 只有设置了排除名单才在按下时预查，普通短按不取选区。超时由拦截线程放行原事件。
+        let excluded = settingsStore.settings.trigger.excludedBundleIDs
+        guard !excluded.isEmpty else { return true }
+        let hit = await reader.hitTest(at: location)
+        return !Self.target(front: Self.frontApp(), hit: hit).isExcluded(by: excluded)
     }
 
     func mouseTriggerDidActivate(at location: CGPoint) {
         let anchor = Self.appKitPoint(location)
         Self.log.notice("唤起：按下点 \(Int(anchor.x), privacy: .public), \(Int(anchor.y), privacy: .public)")
-        begin(at: anchor, buttonHeld: true, closesOnRelease: settingsStore.settings.trigger.closesRingOnRelease)
+        begin(at: anchor, mouseLocation: location, closesOnRelease: settingsStore.settings.trigger.closesRingOnRelease)
     }
 
     func mouseTriggerDidDrag(to location: CGPoint) {
@@ -192,7 +206,7 @@ final class PopCoordinator: MouseTriggerDelegate {
             return
         }
         guard !isPaused else { return }
-        begin(at: NSEvent.mouseLocation, buttonHeld: false)
+        begin(at: NSEvent.mouseLocation)
     }
 
     /// 功能的快捷键：读取选中的内容后直接执行这个功能，不弹圆盘。
@@ -233,7 +247,7 @@ final class PopCoordinator: MouseTriggerDelegate {
         // 问之前先记下前台 App：弹出确认框时 Pop 会到前台
         let app = NSWorkspace.shared.frontmostApplication
         session = Session(anchor: anchor, pid: app?.processIdentifier, sourceAppName: app?.localizedName,
-                          bundleID: app?.bundleIdentifier, buttonHeld: false, content: content, fromLink: true,
+                          bundleID: app?.bundleIdentifier, buttonHeld: false, content: content, usesForegroundSelection: false,
                           needsLinkConfirmation: true)
         run(pluginID)
     }
@@ -445,29 +459,45 @@ final class PopCoordinator: MouseTriggerDelegate {
 
     // MARK: - 流程
 
-    private func begin(at anchor: CGPoint, buttonHeld: Bool, closesOnRelease: Bool = false) {
+    private func begin(at anchor: CGPoint, mouseLocation: CGPoint? = nil, closesOnRelease: Bool = false) {
         endSession()
-        let app = NSWorkspace.shared.frontmostApplication
-        let pid = app?.processIdentifier
-        let newSession = Session(anchor: anchor, pid: pid, sourceAppName: app?.localizedName, bundleID: app?.bundleIdentifier,
-                                 buttonHeld: buttonHeld, closesOnRelease: closesOnRelease)
+        let front = Self.frontApp()
+        let newSession = Session(anchor: anchor, pid: front?.pid, sourceAppName: front?.name, bundleID: front?.bundleID,
+                                 buttonHeld: mouseLocation != nil, closesOnRelease: closesOnRelease)
         session = newSession
         let sessionID = newSession.id
-
-        // 读取比较慢（比如什么都没选中，要等剪贴板超时）时先亮出圆盘，给即时反馈；
-        // 内容很快读到的话就直接进入下一步，不会闪一下圆盘。已经松开了右键、松开就关闭的话不用再亮出来。
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) { [weak self] in
-            MainActor.assumeIsolated {
-                guard let self, let current = self.session, current.id == sessionID,
-                      current.content == nil, current.ring == nil,
-                      current.buttonHeld || !current.closesOnRelease else { return }
-                self.showRing(content: nil)
-            }
-        }
+        let loadingDeadline = DispatchTime.now() + 0.08
 
         Task { [weak self] in
-            guard let self else { return }
-            let raw = await self.reader.read(pid: pid)
+            guard let self, self.session?.id == sessionID else { return }
+            var backgroundHit: SelectionReader.Hit?
+            if let mouseLocation {
+                // 按下和唤起之间窗口可能已变。只用原始按下点，拖动和松开的状态留在当前会话里。
+                let hit = await self.reader.hitTest(at: mouseLocation)
+                guard self.session?.id == sessionID else { return }
+                let target = Self.target(front: front, hit: hit)
+                guard !self.isPaused, !target.isExcluded(by: self.settingsStore.settings.trigger.excludedBundleIDs) else {
+                    self.endSession()
+                    return
+                }
+                self.session?.pid = target.app?.pid
+                self.session?.sourceAppName = target.app?.name
+                self.session?.bundleID = target.app?.bundleID
+                self.session?.usesForegroundSelection = !target.isBackground
+                if target.isBackground { backgroundHit = hit }
+            }
+
+            // 等目标明确了才显示加载圆盘，避免先显示前台 App 的布局。
+            DispatchQueue.main.asyncAfter(deadline: loadingDeadline) { [weak self] in
+                MainActor.assumeIsolated {
+                    guard let self, let current = self.session, current.id == sessionID,
+                          current.content == nil, current.ring == nil,
+                          current.buttonHeld || !current.closesOnRelease else { return }
+                    self.showRing(content: nil)
+                }
+            }
+
+            let raw = await self.reader.read(pid: self.session?.pid, backgroundHit: backgroundHit)
             guard self.session?.id == sessionID else { return }
             if self.askForFolderAccessIfNeeded(raw) { return }
             let content = await ContentClassifier.classifyOffMain(raw, catalog: self.registry.catalog)
@@ -589,9 +619,9 @@ final class PopCoordinator: MouseTriggerDelegate {
         }
         let pid = current.pid
         let reader = self.reader
-        // 链接带来的文字不是前台 App 里选中的，不去读那边的格式
+        // 仅当前台 App 是来源时，才允许重新拷贝带格式的内容。
         var readRich: (() async -> RichSelection?)? = nil
-        if !current.fromLink {
+        if current.usesForegroundSelection {
             readRich = { await reader.readRich(pid: pid) }
         }
         let context = PluginContext(settings: settingsStore.settings,
@@ -620,8 +650,8 @@ final class PopCoordinator: MouseTriggerDelegate {
                 overlay.hide()
             }
         case .card(var card):
-            if current.fromLink {
-                // 链接带来的文字不在哪个 App 里，没有原文可以替换
+            if !current.usesForegroundSelection {
+                // 避免把链接或后台窗口的内容写到前台。
                 card.replaceText = nil
                 card.rowsReplaceable = false
             }
@@ -658,11 +688,7 @@ final class PopCoordinator: MouseTriggerDelegate {
                                                         isRepeat: event.isARepeat) ?? false
                              })
         case .replace(let text):
-            if current.fromLink {
-                copy(text)
-            } else {
-                replaceSelection(with: text)
-            }
+            replaceSelection(with: text)
         case .showAllPlugins:
             presentChooser()
         case .showClipboardHistory:
@@ -1668,6 +1694,11 @@ final class PopCoordinator: MouseTriggerDelegate {
     }
 
     private func replaceSelection(with text: String) {
+        guard let session else { return }
+        guard session.usesForegroundSelection else {
+            copy(text)
+            return
+        }
         endSession()
         Paster.replaceSelection(with: text)
     }
@@ -1722,7 +1753,7 @@ final class PopCoordinator: MouseTriggerDelegate {
 
     /// 在前台 App 里选中了一段文字，才能把结果写回去替换它
     private static func canReplace(_ current: Session) -> Bool {
-        guard !current.fromLink, case .text = current.content?.selection else { return false }
+        guard current.usesForegroundSelection, case .text = current.content?.selection else { return false }
         return true
     }
 

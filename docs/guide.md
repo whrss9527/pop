@@ -179,6 +179,8 @@ Right button down → hold it back, start the timer (250 ms by default, adjustab
 
 Re-posted events are marked and pass straight through when they come back to the tap. Because the down event never reaches the target app, the right click doesn't change the selection there either.
 
+**Which selection does Pop use when two windows have text selected?** Mouse gestures use the exclusions and ring for the app under the pointer. With Safari in front, hold the right mouse button over selected text in Notes to read that text first. If the element cannot provide a selection, Pop tries the focused element and Copy menu in Notes. For background selections, Pop skips simulated ⌘C and disables replacing text in the foreground app. Keyboard shortcuts still use the foreground app.
+
 **Why don't the floating panels steal focus?** The ring and cards are `nonactivatingPanel`s: the original app stays frontmost, the selection isn't lost, and the simulated ⌘C doesn't go to Pop itself. Replace depends on this too: Pop hides the panel first so keyboard focus naturally returns to the original app, then writes the clipboard, simulates ⌘V and restores the clipboard afterwards.
 
 ## Where data is stored
@@ -199,7 +201,7 @@ Clipboard history is deduplicated by content (copying the same thing again just 
 
 - Pop needs Accessibility permission, and because the App Store sandbox doesn't allow Accessibility, it can only be distributed through its website / GitHub.
 - Ad-hoc signed release builds need Accessibility permission granted again after every one-click update; builds signed with a fixed certificate don't (see [Signing and notarization](development.md#signing-and-notarization)).
-- A few apps neither support reading the selection through Accessibility nor have a Copy menu item; Pop then simulates ⌘C. Simulated keystrokes may be wrong with non-QWERTY keyboard layouts.
+- Pop simulates ⌘C when the foreground app cannot provide the selection through Accessibility and has no Copy menu item. Simulated keystrokes may be wrong with non-QWERTY keyboard layouts.
 - Replace and pasting from clipboard history simulate ⌘V, so they have no effect where the selection isn't editable.
 - Screen OCR, Translate Screenshot, Scan Code, Annotate Screenshot, Screen Ruler and Picture in Picture need Screen Recording permission; without it, captures may show only the desktop background.
 - Record Screen needs Screen & System Audio Recording permission too; after allowing it the first time, reopen Pop before recording. It records either the Mac's sound or the microphone, not both at once.

@@ -50,6 +50,11 @@ final class SettingsCodingTests: XCTestCase {
         XCTAssertEqual(settings.ring(for: "com.apple.Safari"), settings.ring)
         XCTAssertEqual(settings.ring(for: nil), settings.ring)
 
+        let front = SelectionTarget.App(pid: 11, bundleID: "com.apple.Safari", name: "Safari")
+        let editor = SelectionTarget.App(pid: 22, bundleID: "com.apple.dt.Xcode", name: "Xcode")
+        XCTAssertEqual(settings.ring(for: SelectionTarget(front: front, hit: editor).app?.bundleID), xcode)
+        XCTAssertEqual(settings.ring(for: SelectionTarget(front: front, hit: nil).app?.bundleID), settings.ring)
+
         settings.setInstalled(BuiltinPluginID.hash, false)
         XCTAssertNil(settings.ring(for: "com.apple.dt.Xcode").index(of: BuiltinPluginID.hash))
 
