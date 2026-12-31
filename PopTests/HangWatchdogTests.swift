@@ -32,7 +32,11 @@ final class HangWatchdogTests: XCTestCase {
     func testNoticesALongStallWhileItLasts() async throws {
         let path = FileManager.default.temporaryDirectory.appending(path: "pop-stall-\(UUID().uuidString).log").path(percentEncoded: false)
         addTeardownBlock { try? FileManager.default.removeItem(atPath: path) }
-        let watchdog = HangWatchdog(path: path)
+        let writer = DispatchQueue(label: "pop.tests.startup-timeline")
+        let trace = try XCTUnwrap(StartupTimeline(environment: ["POP_STARTUP_TRACE": "1", "POP_HANG_LOG": path],
+                                                  writer: writer))
+        addTeardownBlock { try? FileManager.default.removeItem(atPath: path + ".jsonl") }
+        let watchdog = HangWatchdog(path: path, timeline: trace)
         watchdog.start()
         defer { watchdog.stop() }
         try await Task.sleep(for: .milliseconds(200))
@@ -49,6 +53,19 @@ final class HangWatchdogTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(Double(longest[2]) ?? 0, 1.2)
         // stall 行记的是同一次卡住开始的时间
         XCTAssertEqual(Double(stalls[0][1]) ?? 0, Double(longest[1]) ?? -1, accuracy: 0.001)
+
+        writer.sync {}
+        let entries = try String(contentsOfFile: path + ".jsonl", encoding: .utf8).split(separator: "\n").map {
+            try JSONDecoder().decode(StartupTimeline.Entry.self, from: Data($0.utf8))
+        }
+        XCTAssertEqual(entries.first?.kind, .launch)
+        XCTAssertTrue(entries.allSatisfy { $0.pid == ProcessInfo.processInfo.processIdentifier })
+        let stall = try XCTUnwrap(entries.first { $0.kind == .stall })
+        let hang = try XCTUnwrap(entries.first { $0.kind == .hang && $0.startNS == stall.startNS })
+        XCTAssertLessThan(try XCTUnwrap(stall.startNS), stall.uptimeNS)
+        XCTAssertLessThan(stall.uptimeNS, hang.uptimeNS)
+        XCTAssertEqual(try XCTUnwrap(hang.startWall), Double(longest[1]) ?? 0, accuracy: 0.001)
+        XCTAssertEqual(try XCTUnwrap(hang.waited), Double(longest[2]) ?? 0, accuracy: 0.001)
     }
 
     /// 检测的线程自己也被耽误的那段（整个 Pop 被停住，比如 CI 上采样的工具接上时）不算主线程卡的，写在 hang 行后面
@@ -91,6 +108,14 @@ final class HangWatchdogTests: XCTestCase {
         LineLog.append("ring 1.0 6", to: path)
         LineLog.append("hang 1.2 0.300", to: path)
         XCTAssertEqual(try String(contentsOfFile: path, encoding: .utf8), "ring 1.0 6\nhang 1.2 0.300\n")
+    }
+
+    func testStartupTimelineRequiresTraceAndDedicatedHangLog() {
+        XCTAssertNil(StartupTimeline(environment: [:]))
+        XCTAssertNil(StartupTimeline(environment: ["POP_STARTUP_TRACE": "1"]))
+        XCTAssertNil(StartupTimeline(environment: ["POP_HANG_LOG": "/tmp/unused"]))
+        XCTAssertNil(StartupTimeline(environment: ["POP_STARTUP_TRACE": "1", "POP_HANG_LOG": ""]))
+        XCTAssertNil(StartupTimeline(environment: ["POP_STARTUP_TRACE": "1", "POP_HANG_LOG": "/tmp/unused", "POP_DEMO": "1"]))
     }
 
     func testOnlyRunsWhenAsked() {

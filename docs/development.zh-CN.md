@@ -170,6 +170,12 @@ make signing-certificate    # 即 scripts/create-signing-certificate.sh，文件
 
 启动验收在每次受控启动后记录唯一活跃 PID，以系统日志 JSON 的 `processID` 只选取该次进程的事件。读取回看十分钟日志，不以 shell 秒级墙钟作为下界，避免漏掉时间戳略早的真实安装事件；其他进程的旧记录不能使断言通过。采集失败或未知 PID 字段不会交出可用于成功断言的部分记录。诊断 artifact 保留 PID 清单、按 PID 筛选的原始 JSON 与可读日志；捕获 PID 前崩溃时的未归属回看只用于诊断，metadata 明确标记。安装、装载、磁盘及原两秒门槛保持。
 
+排查时先看原始 `startup-hangs.txt` 和 `exit-status.txt`。每次启动各自保存 `*-hangs.txt.jsonl`，应用自报 PID，后台串行写入单调时间戳、墙钟、阶段起止及 stall/hang。可用 `python3 -m json.tool timeline-report.json` 分别检查首次启动（`startup`）、安装（`install`）和独立复现（`diagnostic`）。即使进程在外部检查前退出，归档也会尝试用自报 PID 补采日志，门禁仍使用原有 PID 校验。先核对 `issues` 和 `metadata.json`，PID 冲突、缺行或截断都需要回查原件。
+
+`controller.start.*` 细分插件管理、通知、同步、设置窗口和权限请求等阶段。`settings.*` 还会记录窗口创建、置前、激活、延迟清除焦点和首次窗口通知。对同一 PID 的每段停顿，`overlapMS` 表示单调时间区间的交集，包含进程整体暂停时间。嵌套阶段会重叠，不能相加或据此直接归因。门槛仍看 HangLog 扣除暂停后的数值。
+
+只有独立复现会在自报 PID 与唯一活跃 PID 匹配时请求 1 秒采样。`sampled-reproduction/observer.json` 记录跳过原因，`samples.json` 记录 PID、请求与结束时间及栈检查结果。超时、空文件、身份或主线程帧未确认都不能作为有效栈；即使存在帧也要复核原始样本是否覆盖对应停顿。独立样本不能当作首次启动的栈。
+
 ### 表情首开渲染的受控测量
 
 手动 `Emoji rendering measurements` 工作流在macOS26只构建一次App，在同一runner上轮换基线、无退场窗口和旧玻璃材质三种条件。每种外观三轮轮换次序，每个条件单独启动新进程。只有同时设置`POP_DEMO=1`和`POP_RENDER_PROBE=1`才进入“白噪音→表情和符号”专用演示；普通启动和完整截图CI不受实验开关影响。这一窄场景没有完整演示此前的GPU/资源历史，未复现不能证明根因已消除。

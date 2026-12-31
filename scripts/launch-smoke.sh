@@ -39,6 +39,10 @@ done
 # 旧版本的 Pop（比如「发布插件」用的正式版）不写这个文件
 DIAGNOSTICS="${POP_STARTUP_DIAGNOSTICS_DIR:-$ROOT/build/startup-diagnostics}"
 mkdir -p "$DIAGNOSTICS"
+# 同一个工作目录重跑时分开保留两次的 PID、时间线和样本。
+if [ -e "$DIAGNOSTICS/launch-pids.txt" ]; then
+  DIAGNOSTICS="$(mktemp -d "$DIAGNOSTICS/run.XXXXXX")"
+fi
 HANG_LOG="$DIAGNOSTICS/startup-hangs.txt"
 : > "$HANG_LOG"
 LAUNCH_PID=""
@@ -62,6 +66,7 @@ record_launch_pid() {
   [[ "$found" =~ ^[1-9][0-9]*$ ]] || return 1
   LAUNCH_PID="$found"
   echo "$LAUNCH_PID" >> "$DIAGNOSTICS/launch-pids.txt"
+  echo "$LAUNCH_PID" > "${HANG_LOG}.pid" || echo '::warning::启动诊断未能保存单次PID' >&2
 }
 
 read_launch_logs() {

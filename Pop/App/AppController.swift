@@ -122,17 +122,17 @@ final class AppController {
     }
 
     func start() {
-        UpdateLog.launched(version: UpdateChecker.currentVersion)
-        AlertVolume.restorePendingIfNeeded()
+        StartupTrace.measure("controller.start.updateLog") { UpdateLog.launched(version: UpdateChecker.currentVersion) }
+        StartupTrace.measure("controller.start.restoreAlertVolume") { AlertVolume.restorePendingIfNeeded() }
         // 启动后闲下来再编好调提示音量的脚本（演示模式不读选中内容，不用）
         if ProcessInfo.processInfo.environment["POP_DEMO"] != "1" {
             DispatchQueue.main.asyncAfter(deadline: .now() + 5) {
                 MainActor.assumeIsolated { AlertVolume.prepare() }
             }
         }
-        MainMenu.install()
+        StartupTrace.measure("controller.start.mainMenu") { MainMenu.install() }
         // 老用户迁移到插件包，装上设置里要的、缺着的插件包（Pop 更新后换成对应的版本）
-        pluginManager.start()
+        StartupTrace.measure("controller.start.pluginManager") { pluginManager.start() }
         if ProcessInfo.processInfo.environment["POP_PLUGIN_DATA_DIR"] != nil {
             let ring = RingViewModel(layout: settingsStore.settings.ring, catalog: registry.catalog,
                                      installed: Set(settingsStore.settings.installedPlugins), content: nil)
@@ -140,9 +140,12 @@ final class AppController {
             UpdateLog.info("插件回归 version=\(UpdateChecker.currentVersion) zip_loaded=\(PluginBundles.shared.isLoaded("zip")) pending=\(pending)")
         }
         // 功能名、插件名的拼音在后台先算好：「全部功能」、设置里搜索第一次打开时不用等着转拼音
-        let names = registry.catalog.map(\.name) + PluginCatalog.all.map(\.name)
+        let names = StartupTrace.measure("controller.start.searchNames") {
+            registry.catalog.map(\.name) + PluginCatalog.all.map(\.name)
+        }
         Task { await SearchText.prepare(names) }
 
+        let callbacks = StartupTrace.begin("controller.start.callbacks")
         coordinator.openSettings = { [weak self] tab in
             self?.settingsWindow.show(tab: tab)
         }
@@ -256,16 +259,19 @@ final class AppController {
             self?.settingsWindow.show(tab: .update)
             self?.updater.checkAndInstall()
         }
-        Notifier.shared.start()
+        StartupTrace.end(callbacks)
+        StartupTrace.measure("controller.start.notifier") { Notifier.shared.start() }
         Notifier.shared.onOpenWhatsNew = { [weak self] in
             self?.settingsWindow.show(tab: .update)
         }
+        let whatsNew = StartupTrace.begin("controller.start.whatsNew")
         // 刚更新过：发一条通知说这一版新增了什么（界面演示时不发）
         if !OverlayDemo.isEnabled,
            let summary = Changelog.whatsNew(current: UpdateChecker.currentVersion, releases: Changelog.bundled),
            UpdateNotificationGate.claim() {
             Notifier.shared.showWhatsNew(version: UpdateChecker.currentVersion, summary: summary)
         }
+        StartupTrace.end(whatsNew)
         statusItem.onTogglePause = { [weak self] in
             self?.togglePause()
         }
@@ -274,11 +280,12 @@ final class AppController {
             self?.settingsWindow.show(tab: .general)
         }
 
+        let subscriptions = StartupTrace.begin("controller.start.subscriptions")
         // @Published 在赋值前发出通知，所以需要读取最新状态的地方都放到下一轮 RunLoop。
         settingsStore.$settings
             .receive(on: RunLoop.main)
             .sink { [weak self] settings in
-                self?.apply(settings)
+                StartupTrace.measure("controller.applySettings") { self?.apply(settings) }
             }
             .store(in: &cancellables)
 
@@ -286,14 +293,14 @@ final class AppController {
             .removeDuplicates()
             .receive(on: RunLoop.main)
             .sink { [weak self] trusted in
-                self?.permissionChanged(trusted)
+                StartupTrace.measure("controller.permissionChanged") { self?.permissionChanged(trusted) }
             }
             .store(in: &cancellables)
 
         updater.$phase
             .receive(on: RunLoop.main)
             .sink { [weak self] _ in
-                self?.statusItem.refresh()
+                StartupTrace.measure("controller.updateStatus") { self?.statusItem.refresh() }
             }
             .store(in: &cancellables)
 
@@ -301,13 +308,14 @@ final class AppController {
         pluginStore.$manifests
             .receive(on: RunLoop.main)
             .sink { [weak self] manifests in
-                self?.registry.setUserManifests(manifests)
+                StartupTrace.measure("controller.setUserManifests") { self?.registry.setUserManifests(manifests) }
             }
             .store(in: &cancellables)
 
-        pluginStore.startWatching()
-        permissions.start()
-        cloudSync.start()
+        StartupTrace.end(subscriptions)
+        StartupTrace.measure("controller.start.watchPluginStore") { pluginStore.startWatching() }
+        StartupTrace.measure("controller.start.permissions") { permissions.start() }
+        StartupTrace.measure("controller.start.cloudSync") { cloudSync.start() }
 
         // CI 截图用的界面演示：不检查更新、不弹设置窗口和授权提示，免得挡住浮窗
         if OverlayDemo.isEnabled {
@@ -316,7 +324,7 @@ final class AppController {
             return
         }
         if !Distribution.isAppStore {
-            updater.startAutomaticChecks()
+            StartupTrace.measure("controller.start.automaticUpdates") { updater.startAutomaticChecks() }
         }
 
         // 第一次启动、或者还没授权时，主动打开设置窗口：Pop 没有程序坞图标，
@@ -325,9 +333,9 @@ final class AppController {
         let isFirstLaunch = !defaults.bool(forKey: Self.launchedBeforeKey)
         defaults.set(true, forKey: Self.launchedBeforeKey)
         if isFirstLaunch || !permissions.isTrusted {
-            settingsWindow.show(tab: .general)
+            StartupTrace.measure("controller.start.showSettings") { settingsWindow.show(tab: .general) }
             if !permissions.isTrusted {
-                Permissions.requestAccessibility()
+                StartupTrace.measure("controller.start.requestAccessibility") { Permissions.requestAccessibility() }
             }
         }
     }

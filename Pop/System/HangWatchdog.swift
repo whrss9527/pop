@@ -20,6 +20,7 @@ final class HangWatchdog: @unchecked Sendable {
     static let pauseSlack: TimeInterval = 0.1
 
     private let path: String
+    private let timeline: StartupTimeline?
     private let queue = DispatchQueue(label: "io.github.whrss9527.pop.hang-watchdog", qos: .userInteractive)
     /// 只在 queue 上读写
     private var timer: DispatchSourceTimer?
@@ -34,8 +35,9 @@ final class HangWatchdog: @unchecked Sendable {
     /// 等着这个空任务的时候，整个 Pop 被停住了多久（不算主线程卡的）。只在 queue 上读写
     private var paused: TimeInterval = 0
 
-    init(path: String) {
+    init(path: String, timeline: StartupTimeline? = nil) {
         self.path = path
+        self.timeline = timeline
     }
 
     @MainActor private static var shared: HangWatchdog?
@@ -51,7 +53,7 @@ final class HangWatchdog: @unchecked Sendable {
     @MainActor
     static func startIfRequested(environment: [String: String] = ProcessInfo.processInfo.environment) {
         guard shared == nil, let path = requestedPath(environment: environment) else { return }
-        let watchdog = HangWatchdog(path: path)
+        let watchdog = HangWatchdog(path: path, timeline: StartupTimeline.shared)
         shared = watchdog
         watchdog.start()
     }
@@ -91,6 +93,7 @@ final class HangWatchdog: @unchecked Sendable {
             if waited >= Self.stallNotice, !noticed {
                 noticed = true
                 LineLog.append(String(format: "stall %.3f", pending.wall), to: path)
+                timeline?.record(.stall, at: now, startNS: pending.sent, startWall: pending.wall, waited: waited)
             }
             return
         }
@@ -114,6 +117,7 @@ final class HangWatchdog: @unchecked Sendable {
         guard waited >= Self.threshold else { return }
         let line = String(format: "hang %.3f %.3f", pending.wall, waited)
         LineLog.append(paused > 0 ? line + String(format: " paused %.3f", paused) : line, to: path)
+        timeline?.record(.hang, at: arrived, startNS: pending.sent, startWall: pending.wall, waited: waited)
     }
 
     /// 检测的线程上次做事以后隔了多久：比该隔的多出 pauseSlack 以上，就是整个 Pop 被停住了，等着空任务的话记下来

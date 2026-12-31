@@ -94,7 +94,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         if let tab {
             navigation.tab = tab
         }
-        let window = self.window ?? makeWindow()
+        let window = self.window ?? StartupTrace.measure("settings.makeWindow") { makeWindow() }
         let wasVisible = window.isVisible
         // 上次关掉时有一部分在屏幕外面（换了显示器、分辨率变了），这次重新居中
         if !wasVisible, let screen = window.screen ?? NSScreen.main, !screen.visibleFrame.contains(window.frame) {
@@ -104,38 +104,52 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         // 这时普通的 makeKeyAndOrderFront 会把窗口放到当前 App 的窗口后面，用户根本看不到。
         // 所以打开设置时临时变成普通 App（程序坞里出现图标、可以 ⌘Tab 切换），
         // 并且无条件把窗口放到最前面；关闭设置窗口后再变回菜单栏 App。
-        NSApp.setActivationPolicy(.regular)
-        window.orderFrontRegardless()
-        window.makeKey()
-        NSApp.activate()
+        _ = StartupTrace.measure("settings.activationPolicy") { NSApp.setActivationPolicy(.regular) }
+        StartupTrace.measure("settings.orderFront") { window.orderFrontRegardless() }
+        StartupTrace.measure("settings.makeKey") { window.makeKey() }
+        StartupTrace.measure("settings.activate") { NSApp.activate() }
         if !wasVisible {
             // 打开了「键盘导航」时，系统会把焦点放到第一个控件上、画一圈蓝色的焦点环；
             // 刚打开设置时不给任何控件焦点，按 Tab 再出现
-            window.makeFirstResponder(nil)
+            _ = StartupTrace.measure("settings.firstResponder") { window.makeFirstResponder(nil) }
             DispatchQueue.main.async { [weak window] in
                 MainActor.assumeIsolated {
-                    _ = window?.makeFirstResponder(nil)
+                    _ = StartupTrace.measure("settings.deferredFirstResponder") { window?.makeFirstResponder(nil) }
                 }
             }
         }
     }
 
     private func makeWindow() -> NSWindow {
-        let controller = NSHostingController(rootView: makeContent(navigation))
+        let controller = StartupTrace.measure("settings.hostingController") {
+            NSHostingController(rootView: makeContent(navigation))
+        }
         // 窗口大小是固定的（SettingsRootView.size），不让 SwiftUI 跟着内容算窗口的最小、最大尺寸：
         // 算一次要把整页排一遍，「功能」页一百多行，每换一页都要等一秒多
         controller.sizingOptions = []
-        let window = NSWindow(contentViewController: controller)
+        let window = StartupTrace.measure("settings.initWindow") { NSWindow(contentViewController: controller) }
+        if StartupTrace.enabled {
+            // 仅记录该窗口首次收到各通知的时刻。通知可能在 show 返回以后才到。
+            for name in [NSWindow.didBecomeMainNotification, NSWindow.didBecomeKeyNotification,
+                         NSWindow.didUpdateNotification, NSWindow.didChangeOcclusionStateNotification] {
+                NotificationCenter.default.addObserver(self, selector: #selector(firstWindowEvent(_:)), name: name, object: window)
+            }
+        }
         window.title = String(localized: "Pop 设置")
         window.styleMask = [.titled, .closable, .miniaturizable]
         window.isReleasedWhenClosed = false
         window.delegate = self
         // SwiftUI 的内容这时还没排版，窗口可能还是很小的尺寸；先定好大小再居中，
         // 否则窗口会从屏幕中间往右下方长大，小屏幕上有一部分跑到屏幕外面
-        window.setContentSize(SettingsRootView.size)
-        window.center()
+        StartupTrace.measure("settings.setContentSize") { window.setContentSize(SettingsRootView.size) }
+        StartupTrace.measure("settings.center") { window.center() }
         self.window = window
         return window
+    }
+
+    @objc private func firstWindowEvent(_ notification: Notification) {
+        NotificationCenter.default.removeObserver(self, name: notification.name, object: notification.object)
+        StartupTrace.event("settings.first.\(notification.name.rawValue)")
     }
 
     func windowWillClose(_ notification: Notification) {
