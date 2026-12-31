@@ -393,9 +393,9 @@ final class ClipboardService: ObservableObject {
     }
 
     /// 把一条历史写回剪贴板并粘贴到前台 App（调用前要先收起浮窗）。
-    func paste(_ item: ClipboardItem) {
+    func paste(_ item: ClipboardItem, expectedPID: pid_t?) {
         let imageURL = store.imageURL(for: item)
-        Paster.paste { pasteboard in
+        Paster.paste(expectedPID: expectedPID) { pasteboard in
             Self.write(item, imageURL: imageURL, to: pasteboard)
         }
         store.markUsed(id: item.id)

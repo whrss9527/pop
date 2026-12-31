@@ -417,8 +417,9 @@ final class MouseTriggerTests: XCTestCase {
             XCTAssertTrue(recorder.timers.isEmpty)
             XCTAssertTrue(recorder.recovery.isEmpty)
             recorder.onShouldBegin = nil
-            XCTAssertTrue(core.handle(type: down, event: try mouse(down, 30, 40, button: button, flags: .maskAlternate)))
             XCTAssertEqual(recorder.askedAt, CGPoint(x: 10, y: 20))
+            XCTAssertTrue(core.handle(type: down, event: try mouse(down, 30, 40, button: button, flags: .maskAlternate)))
+            XCTAssertEqual(recorder.askedAt, CGPoint(x: 30, y: 40))
             if mode == .longPressRight { recorder.fireTimer() }
             XCTAssertEqual(recorder.signals, [.activate(CGPoint(x: 30, y: 40))])
         }

@@ -1,4 +1,5 @@
 import AppKit
+import ApplicationServices
 import Carbon.HIToolbox
 
 /// Pop 自己读写剪贴板的时候（读取选中内容、替换原文后还原），让剪贴板历史不要记录这些变化。
@@ -107,17 +108,20 @@ enum KeySimulator {
     }
 
     /// 按一下 ⌘ + 某个键（kVK_ANSI_C、kVK_ANSI_V 等）。
-    static func pressCommand(_ keyCode: Int) {
+    static func pressCommand(_ keyCode: Int, to pid: pid_t) {
+        guard pid > 0 else { return }
         let source = CGEventSource(stateID: .combinedSessionState)
         source?.setLocalEventsFilterDuringSuppressionState([.permitLocalMouseEvents, .permitSystemDefinedEvents],
                                                            state: .eventSuppressionStateSuppressionInterval)
         let code = CGKeyCode(keyCode)
         let down = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: true)
         let up = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: false)
-        down?.flags = .maskCommand
-        up?.flags = .maskCommand
-        down?.post(tap: .cgSessionEventTap)
-        up?.post(tap: .cgSessionEventTap)
+        guard let down, let up else { return }
+        down.flags = .maskCommand
+        up.flags = .maskCommand
+        // 焦点核对与按下、松开之间仍可能切换应用，两条事件都只发给原进程。
+        down.postToPid(pid)
+        up.postToPid(pid)
     }
 }
 
@@ -128,38 +132,68 @@ enum Paster {
     private nonisolated static let queue = DispatchQueue(label: "Pop.Paster", qos: .userInitiated)
 
     /// 用一段文字替换原来 App 里选中的内容。粘贴完把剪贴板恢复原样，不影响用户自己复制的东西。
-    static func replaceSelection(with text: String) {
+    static func replaceSelection(with text: String, expectedPID: pid_t?) {
+        guard let expectedPID, expectedPID > 0 else { return }
         PasteboardGuard.shared.begin()
         queue.async {
             let pasteboard = NSPasteboard.general
             // 存下剪贴板原来的内容。别的 App 延后提供的内容（表格、大图）要等它给，所以不在主线程上存
+            var ownChange = pasteboard.changeCount
+            defer { PasteboardGuard.shared.end(changeCount: ownChange) }
             let snapshot = PasteboardSnapshot(pasteboard)
+            guard pasteboard.changeCount == ownChange else { return }
             pasteboard.clearContents()
             pasteboard.setString(text, forType: .string)
             // 标记成临时内容，其他剪贴板工具也不会记录
             pasteboard.setData(Data(), forType: PasteboardSnapshot.transientType)
-            Self.pressPaste()
-            // 目标 App 收到 ⌘V 后才去读剪贴板，等一会儿再还原
-            Thread.sleep(forTimeInterval: 0.5)
+            ownChange = pasteboard.changeCount
+            if Self.pressPaste(expectedPID: expectedPID, writtenChange: ownChange) {
+                // 目标 App 收到 ⌘V 后才去读剪贴板，等一会儿再还原。
+                Thread.sleep(forTimeInterval: 0.5)
+            }
+            // 等待期间用户又复制了内容，不能用旧快照覆盖它。
+            guard pasteboard.changeCount == ownChange else { return }
             snapshot.restore(to: pasteboard)
-            PasteboardGuard.shared.end(changeCount: pasteboard.changeCount)
+            ownChange = pasteboard.changeCount
         }
     }
 
     /// 写入剪贴板并粘贴，粘贴的内容留在剪贴板里（剪贴板历史就是这样用的）。
-    static func paste(write: (NSPasteboard) -> Void) {
+    static func paste(expectedPID: pid_t?, write: (NSPasteboard) -> Void) {
         let pasteboard = NSPasteboard.general
         pasteboard.clearContents()
         write(pasteboard)
+        let writtenChange = pasteboard.changeCount
         DispatchQueue.global(qos: .userInitiated).async {
-            Self.pressPaste()
+            Self.pressPaste(expectedPID: expectedPID, writtenChange: writtenChange)
         }
     }
 
-    /// 稍等浮窗收起、键盘焦点回到原来的 App，再按 ⌘V
-    private nonisolated static func pressPaste() {
-        Thread.sleep(forTimeInterval: 0.05)
-        KeySimulator.waitForModifierRelease(ignoring: .maskCommand, timeout: 0.5)
-        KeySimulator.pressCommand(kVK_ANSI_V)
+    /// 先等浮窗收起和修饰键松开，再确认前台进程与剪贴板均未换掉。读不到焦点就不发按键。
+    @discardableResult
+    nonisolated static func pressPaste(
+        expectedPID: pid_t?, writtenChange: Int,
+        wait: () -> Void = {
+            Thread.sleep(forTimeInterval: 0.05)
+            KeySimulator.waitForModifierRelease(ignoring: .maskCommand, timeout: 0.5)
+        },
+        focusedPID: () -> pid_t? = Paster.focusedApplicationPID,
+        currentChange: () -> Int = { NSPasteboard.general.changeCount },
+        press: (pid_t) -> Void = { KeySimulator.pressCommand(kVK_ANSI_V, to: $0) }
+    ) -> Bool {
+        guard let expectedPID, expectedPID > 0 else { return false }
+        wait()
+        guard focusedPID() == expectedPID, currentChange() == writtenChange else { return false }
+        press(expectedPID)
+        return true
+    }
+
+    private nonisolated static func focusedApplicationPID() -> pid_t? {
+        var value: CFTypeRef?
+        var pid: pid_t = 0
+        guard AXUIElementCopyAttributeValue(AXUIElementCreateSystemWide(), kAXFocusedApplicationAttribute as CFString, &value) == .success,
+              let value, CFGetTypeID(value) == AXUIElementGetTypeID(),
+              AXUIElementGetPid(value as! AXUIElement, &pid) == .success else { return nil }
+        return pid
     }
 }

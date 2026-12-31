@@ -21,6 +21,11 @@ struct SelectionTarget {
         return excluded.contains(bundleID)
     }
 
+    /// 预查命中过具体窗口时，激活时的目标必须仍是同一进程。
+    func matchesPress(_ pid: pid_t?) -> Bool {
+        pid == nil || pid == app?.pid
+    }
+
     enum Selection: Equatable {
         case text(String)
         case empty

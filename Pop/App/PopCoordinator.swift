@@ -20,6 +20,8 @@ final class PopCoordinator: MouseTriggerDelegate {
     private let downloads: TranslationDownloadRequest
     private let clipboard: ClipboardService
     private let reader = SelectionReader()
+    /// 有排除名单时，记下本次按压已确认的目标。唤起时若丢失了目标，不能误读其他 App。
+    private var pressHitPID: pid_t?
     /// 选中文字后弹出的工具条
     private let toolbar = SelectionToolbarController()
     /// 选完文字到读出选区之间又有新的操作时作废
@@ -47,7 +49,8 @@ final class PopCoordinator: MouseTriggerDelegate {
         let id = UUID()
         /// 原唤起点（AppKit 屏幕坐标）；整次手势保持不变。
         let anchor: CGPoint
-        var pid: pid_t?
+        /// 唤起时的前台进程。窗口布局、退出其他 App 等操作始终使用这个进程。
+        let pid: pid_t?
         /// 选区来源 App 的名字（收集箱记录来源用）
         var sourceAppName: String?
         /// 选区来源 App 的 Bundle ID（选用这个 App 专用的圆盘布局）
@@ -65,6 +68,7 @@ final class PopCoordinator: MouseTriggerDelegate {
         var content: ClassifiedContent?
         /// 链接提供的内容和后台窗口的选区都不能向前台 App 发 ⌘C / ⌘V。
         var usesForegroundSelection = true
+        var pastePID: pid_t? { usesForegroundSelection ? pid : nil }
         /// 链接触发的执行在内容读取完成后确认，与原文替换能力分开记录。
         var needsLinkConfirmation = false
         var ring: RingViewModel?
@@ -120,6 +124,7 @@ final class PopCoordinator: MouseTriggerDelegate {
     }
 
     func mouseTriggerShouldBegin(at location: CGPoint) async -> Bool {
+        pressHitPID = nil
         // 在卡片上点右键：交给卡片自己处理（比如剪贴板历史的右键菜单）
         if overlay.mode == .card, overlay.contains(Self.appKitPoint(location)) {
             return false
@@ -132,13 +137,17 @@ final class PopCoordinator: MouseTriggerDelegate {
         let excluded = settingsStore.settings.trigger.excludedBundleIDs
         guard !excluded.isEmpty else { return true }
         let hit = await reader.hitTest(at: location)
+        guard !Task.isCancelled else { return false }
+        pressHitPID = hit?.pid
         return !Self.target(front: Self.frontApp(), hit: hit).isExcluded(by: excluded)
     }
 
     func mouseTriggerDidActivate(at location: CGPoint) {
         let anchor = Self.appKitPoint(location)
         Self.log.notice("唤起：按下点 \(Int(anchor.x), privacy: .public), \(Int(anchor.y), privacy: .public)")
-        begin(at: anchor, mouseLocation: location, closesOnRelease: settingsStore.settings.trigger.closesRingOnRelease)
+        begin(at: anchor, mouseLocation: location, pressPID: pressHitPID,
+              closesOnRelease: settingsStore.settings.trigger.closesRingOnRelease)
+        pressHitPID = nil
     }
 
     func mouseTriggerDidDrag(to location: CGPoint) {
@@ -459,7 +468,8 @@ final class PopCoordinator: MouseTriggerDelegate {
 
     // MARK: - 流程
 
-    private func begin(at anchor: CGPoint, mouseLocation: CGPoint? = nil, closesOnRelease: Bool = false) {
+    private func begin(at anchor: CGPoint, mouseLocation: CGPoint? = nil, pressPID: pid_t? = nil,
+                       closesOnRelease: Bool = false) {
         endSession()
         let front = Self.frontApp()
         let newSession = Session(anchor: anchor, pid: front?.pid, sourceAppName: front?.name, bundleID: front?.bundleID,
@@ -476,11 +486,11 @@ final class PopCoordinator: MouseTriggerDelegate {
                 let hit = await self.reader.hitTest(at: mouseLocation)
                 guard self.session?.id == sessionID else { return }
                 let target = Self.target(front: front, hit: hit)
-                guard !self.isPaused, !target.isExcluded(by: self.settingsStore.settings.trigger.excludedBundleIDs) else {
+                guard !self.isPaused, target.matchesPress(pressPID),
+                      !target.isExcluded(by: self.settingsStore.settings.trigger.excludedBundleIDs) else {
                     self.endSession()
                     return
                 }
-                self.session?.pid = target.app?.pid
                 self.session?.sourceAppName = target.app?.name
                 self.session?.bundleID = target.app?.bundleID
                 self.session?.usesForegroundSelection = !target.isBackground
@@ -497,7 +507,7 @@ final class PopCoordinator: MouseTriggerDelegate {
                 }
             }
 
-            let raw = await self.reader.read(pid: self.session?.pid, backgroundHit: backgroundHit)
+            let raw = await self.reader.read(pid: backgroundHit?.pid ?? front?.pid, backgroundHit: backgroundHit)
             guard self.session?.id == sessionID else { return }
             if self.askForFolderAccessIfNeeded(raw) { return }
             let content = await ContentClassifier.classifyOffMain(raw, catalog: self.registry.catalog)
@@ -1569,13 +1579,21 @@ final class PopCoordinator: MouseTriggerDelegate {
         guard let current = session else { return }
         stopPointerTracking()
         let model = ClipboardHistoryModel(service: clipboard)
+        let sessionID = current.id
         model.onPaste = { [weak self] item in
-            self?.pasteFromHistory(item)
+            guard let self, self.session?.id == sessionID else { return }
+            self.pasteFromHistory(item)
         }
         model.onPasteText = { [weak self] text in
+            guard let self, let session = self.session, session.id == sessionID else { return }
+            guard let pid = session.pastePID else {
+                self.clipboard.copy(text: text)
+                self.finish(toast: String(localized: "已复制"))
+                return
+            }
             // 合在一起的文字留在剪贴板里，和粘贴一条历史一样
-            self?.endSession()
-            Paster.paste { pasteboard in
+            self.endSession()
+            Paster.paste(expectedPID: pid) { pasteboard in
                 pasteboard.setString(text, forType: .string)
             }
         }
@@ -1688,19 +1706,25 @@ final class PopCoordinator: MouseTriggerDelegate {
     }
 
     private func pasteFromHistory(_ item: ClipboardItem) {
+        guard let session else { return }
+        guard let pid = session.pastePID else {
+            clipboard.copy(item)
+            finish(toast: String(localized: "已复制"))
+            return
+        }
         // 先收起浮窗，键盘焦点回到原来的 App，再粘贴
         endSession()
-        clipboard.paste(item)
+        clipboard.paste(item, expectedPID: pid)
     }
 
     private func replaceSelection(with text: String) {
         guard let session else { return }
-        guard session.usesForegroundSelection else {
+        guard let pid = session.pastePID else {
             copy(text)
             return
         }
         endSession()
-        Paster.replaceSelection(with: text)
+        Paster.replaceSelection(with: text, expectedPID: pid)
     }
 
     /// 交给插件的这次唤起：插件用它弹自己的卡片、显示提示。唤起已经结束（又唤起了一次）时什么都不做
@@ -1753,7 +1777,7 @@ final class PopCoordinator: MouseTriggerDelegate {
 
     /// 在前台 App 里选中了一段文字，才能把结果写回去替换它
     private static func canReplace(_ current: Session) -> Bool {
-        guard current.usesForegroundSelection, case .text = current.content?.selection else { return false }
+        guard current.pastePID != nil, case .text = current.content?.selection else { return false }
         return true
     }
 

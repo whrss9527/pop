@@ -281,7 +281,7 @@ enum PluginOutcome: Equatable {
 struct PluginContext {
     var settings: AppSettings
     var openSettings: @MainActor () -> Void
-    /// 唤起时前台 App 的名字
+    /// 选区来源 App 的名字，鼠标唤起时可能是后台窗口
     var sourceAppName: String? = nil
     /// 唤起时前台 App 的进程号（窗口布局、快捷键一览对它操作）
     var sourcePID: pid_t? = nil

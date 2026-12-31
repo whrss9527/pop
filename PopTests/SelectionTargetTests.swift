@@ -23,6 +23,15 @@ final class SelectionTargetTests: XCTestCase {
         XCTAssertTrue(SelectionTarget(front: nil, hit: notes).isBackground)
     }
 
+    func testLosingKnownBackgroundTargetCannotFallBackToAnotherProcess() {
+        let missed = SelectionTarget(front: safari, hit: nil)
+        XCTAssertFalse(missed.matchesPress(notes.pid))
+        XCTAssertTrue(missed.matchesPress(safari.pid))
+        XCTAssertTrue(missed.matchesPress(nil))
+        XCTAssertTrue(SelectionTarget(front: safari, hit: notes).matchesPress(notes.pid))
+        XCTAssertFalse(SelectionTarget(front: nil, hit: nil).matchesPress(notes.pid))
+    }
+
     func testBackgroundSelectionDoesNotReadOtherText() {
         let read = SelectionTarget.read(pointer: .text("Notes")) {
             XCTFail("命中选区后不应再访问焦点")

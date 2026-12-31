@@ -133,7 +133,7 @@ final class SelectionReader: @unchecked Sendable {
                 return false
             }
             Self.gestureLog.notice("读取选区：模拟 ⌘C")
-            KeySimulator.pressCommand(kVK_ANSI_C)
+            KeySimulator.pressCommand(kVK_ANSI_C, to: pid)
             return true
         }
     }
