@@ -36,7 +36,9 @@ make app     # 在本机构建 Release 版 Pop.app（通用版，本地签名）
 make clean
 ```
 
-每次推送代码，GitHub Actions 都会在 macOS 上生成工程、编译并运行测试（`.github/workflows/ci.yml`），检查翻译，然后真正启动一次 Release 包，再用本地的假发布把一键更新完整走一遍（校验和不对要拒绝、换了签名证书要拒绝、正常版本要替换并重新启动；本地签名和证书签名各测一遍）。
+普通分支推送时，CI 用最新稳定版 Xcode 编译、运行单元测试并检查翻译。改动包含应用代码时还会在 macOS 15 启动 Release 包，验证 DMG、签名和一键更新。若整个分支相对 main 的差异仅涉及 `docs/`、`plugins/` 或单个插件包，跳过启动测试。缓存仅包含依赖和编译模块，耗时见各检查的摘要。
+
+**合并前**给本仓库的 PR 加上 `full-ci` 标签，确认最新提交通过完整检查。添加标签会触发一次完整检查，此后保留标签的分支推送也会跑完整检查。还可以在 Actions 手动运行 CI。完整检查包含 Xcode 16.4 和最新稳定版、macOS 15 和 26、浮窗截图、启动、DMG、签名和更新测试。main 推送和每天定时任务都跑完整检查，只有 main 推送覆盖公开截图分支。周末新增的定时任务只做检查。
 
 **沙盒验证包**（为上 Mac App Store 做准备，App Store 要求开 App Sandbox）：`POP_SANDBOX=1 scripts/build-app.sh 99.0.0 build/sandbox` 构建开了沙盒的 Pop2（`Pop/Resources/Pop-Sandbox.entitlements`）：名字、进程名和 Bundle ID（`io.github.whrss9527.pop2`）都和 Pop 分开，可以和装着的 Pop 同时存在、分开授权。推到 `claude/app-store*` 分支或手动运行 `.github/workflows/sandbox-check.yml`，会在 runner 上确认它跑在沙盒里、列出启动时被沙盒拦下的操作，并上传 `Pop2` 压缩包，下载到自己的 Mac 上试需要辅助功能的功能。
 

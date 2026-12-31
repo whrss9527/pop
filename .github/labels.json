@@ -1,4 +1,5 @@
 [
+  { "name": "full-ci", "color": "1d76db", "description": "合并前检查两版 Xcode、两套 macOS 及浮窗截图" },
   { "name": "P0", "color": "b60205", "description": "最急：崩溃、数据丢失、挡住发版" },
   { "name": "P1", "color": "d93f0b", "description": "重要，尽快做" },
   { "name": "P2", "color": "fbca04", "description": "一般" },

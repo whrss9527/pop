@@ -1,38 +1,81 @@
 name: CI
 
-# 每次推送（任何分支）：编译、单元测试、启动测试、一键更新的端到端测试，并给浮窗截图。
-# main 的已验证改动发布测试版；正式版须先提升未发布章节，每个上海工作日最多一次。
-# 不用 pull_request 触发：合并请求显示的就是它分支上这次推送的结果；两个都开的话同一个提交要跑两遍，
-# macOS runner 排队的时间也翻倍。
+# 普通分支只跑最新 Xcode，按改动范围决定是否启动应用。完整检查保留两套 Xcode 和两套系统。
+# 添加 full-ci 标签可补跑完整检查。之后同一分支推送时识别已有标签，无需重复触发同步事件。
 on:
   push:
     branches: ["**"]
+  pull_request:
+    types: [labeled]
   workflow_dispatch:
   schedule:
     - cron: "0 1 * * 1-5"
+    - cron: "0 1 * * 0,6"
 
 concurrency:
-  group: ci-${{ github.ref == 'refs/heads/main' && github.sha || github.ref }}
+  group: ci-${{ github.ref == 'refs/heads/main' && github.sha || github.ref }}-${{ github.event.label.name || 'run' }}
   # main 上的运行可能正在发布新版本，不能被下一次推送取消
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
+  checks:
+    if: github.event_name != 'pull_request' || (github.event.label.name == 'full-ci' && github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      xcode: ${{ steps.plan.outputs.xcode }}
+      systems: ${{ steps.plan.outputs.systems }}
+      smoke: ${{ steps.plan.outputs.smoke }}
+      screenshots: ${{ steps.plan.outputs.screenshots }}
+    steps:
+      - name: Start timer
+        run: echo "START_SECONDS=$(date +%s)" >> "$GITHUB_ENV"
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check test selection
+        run: python3 -m unittest discover -s scripts -p test_ci_plan.py
+      - name: Select checks
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF" != refs/heads/main ]]; then
+            if ! FULL_PR=$(gh pr list --repo "$GITHUB_REPOSITORY" --head "$GITHUB_REF_NAME" --state open --label full-ci --json number --jq 'length > 0'); then
+              echo "::warning::无法查询 PR 标签，保留完整检查"
+              FULL_PR=true
+            fi
+            export FULL_PR
+          fi
+          python3 scripts/ci_plan.py | tee -a "$GITHUB_OUTPUT" "$GITHUB_STEP_SUMMARY"
+      - name: Report duration
+        if: always()
+        run: echo "检查耗时 $(( $(date +%s) - START_SECONDS )) 秒" >> "$GITHUB_STEP_SUMMARY"
+
   build-and-test:
+    needs: checks
     name: build-and-test (Xcode ${{ matrix.xcode }})
     runs-on: macos-15
     timeout-minutes: 40
+    permissions:
+      contents: read
     strategy:
       fail-fast: false
       matrix:
-        # 最低支持的 Xcode 16 和 runner 上最新的稳定版各跑一遍
-        xcode: ["16.4", "latest"]
+        xcode: ${{ fromJSON(needs.checks.outputs.xcode) }}
     steps:
+      - name: Start timer
+        run: echo "START_SECONDS=$(date +%s)" >> "$GITHUB_ENV"
       - uses: actions/checkout@v5
 
       - name: Select Xcode
         run: |
           if [ "${{ matrix.xcode }}" = "latest" ]; then
-            XCODE=$(ls -d /Applications/Xcode_*.app | grep -iv -e beta -e release_candidate | sort -V | tail -1)
+            XCODE=$(printf '%s\n' /Applications/Xcode_*.app | grep -iv -e beta -e release_candidate | sort -V | tail -1)
           else
             XCODE="/Applications/Xcode_${{ matrix.xcode }}.app"
           fi
@@ -42,6 +85,15 @@ jobs:
 
       - name: Install XcodeGen
         run: brew install xcodegen
+
+      - name: Record Xcode build
+        run: echo "XCODE_BUILD=$(xcodebuild -version | tail -1 | awk '{print $NF}')" >> "$GITHUB_ENV"
+      - uses: actions/cache@v4
+        with:
+          path: |
+            .build/SourcePackages
+            ~/Library/Developer/Xcode/DerivedData/ModuleCache.noindex
+          key: pop-test-${{ runner.os }}-${{ runner.arch }}-${{ env.XCODE_BUILD }}-${{ hashFiles('project.yml', 'Package.resolved') }}
 
       - name: Generate Xcode project
         run: xcodegen generate
@@ -106,10 +158,15 @@ jobs:
           name: build-log-xcode-${{ matrix.xcode }}
           path: build.log
           if-no-files-found: ignore
+      - name: Report duration
+        if: always()
+        run: echo "检查耗时 $(( $(date +%s) - START_SECONDS )) 秒" >> "$GITHUB_STEP_SUMMARY"
 
   # 单元测试不会执行 App 启动流程（测试宿主会跳过初始化），这里真正启动一次 Release 包，
   # 再用假的发布走一遍一键更新。
   launch-smoke:
+    needs: checks
+    if: needs.checks.outputs.smoke == 'true'
     name: launch-smoke (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     # macOS 15 上编通用版要 10～14 分钟，截图要 13 分钟左右，30 分钟已经不够用
@@ -120,20 +177,32 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-15, macos-26]
+        os: ${{ fromJSON(needs.checks.outputs.systems) }}
     steps:
+      - name: Start timer
+        run: echo "START_SECONDS=$(date +%s)" >> "$GITHUB_ENV"
       - uses: actions/checkout@v5
         with:
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Select newest stable Xcode
         run: |
-          XCODE=$(ls -d /Applications/Xcode_*.app | grep -iv -e beta -e release_candidate | sort -V | tail -1)
+          XCODE=$(printf '%s\n' /Applications/Xcode_*.app | grep -iv -e beta -e release_candidate | sort -V | tail -1)
           sudo xcode-select -s "$XCODE"
           xcodebuild -version
 
       - name: Install XcodeGen
         run: brew install xcodegen
+
+      - name: Record Xcode build
+        run: echo "XCODE_BUILD=$(xcodebuild -version | tail -1 | awk '{print $NF}')" >> "$GITHUB_ENV"
+      - uses: actions/cache@v4
+        with:
+          path: |
+            build/ci/SourcePackages
+            build/ci/DerivedData/ModuleCache.noindex
+          key: pop-launch-${{ runner.os }}-${{ runner.arch }}-${{ env.XCODE_BUILD }}-${{ hashFiles('project.yml', 'Package.resolved') }}
 
       - name: Build Release app
         run: |
@@ -144,10 +213,11 @@ jobs:
       # 看玻璃效果和动画的中间帧；同时也确认这些浮窗在真实的 macOS 上能正常显示。
       # 放在启动测试前面：启动测试会弹出辅助功能的授权提示框，挡在截图里
       - name: Overlay screenshots
+        if: needs.checks.outputs.screenshots == 'true'
         run: scripts/overlay-screenshots.sh "$APP" build/screenshots 6
 
       - name: Upload overlay diagnostic evidence
-        if: always()
+        if: always() && needs.checks.outputs.screenshots == 'true'
         uses: actions/upload-artifact@v4
         with:
           name: overlay-diagnostics-${{ matrix.os }}-attempt-${{ github.run_attempt }}
@@ -175,7 +245,7 @@ jobs:
 
       # 截图放到单独的 ci-screenshots/<系统> 分支（只有这一次的截图，每次覆盖），git 拉下来就能看
       - name: Publish screenshots
-        if: always() && github.event_name == 'push'
+        if: always() && github.event_name == 'push' && github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ github.token }}
           OS_NAME: ${{ matrix.os }}
@@ -219,7 +289,10 @@ jobs:
             GITHUB_ENV="$work/env" scripts/import-certificate.sh
           identity=$(awk -F= '/^CODESIGN_IDENTITY=/{print $2}' "$work/env")
           keychain=$(awk -F= '/^CODESIGN_KEYCHAIN=/{print $2}' "$work/env")
-          [ -n "$identity" ] && [ -n "$keychain" ] || { echo "导入脚本没有给出签名身份和钥匙串"; exit 1; }
+          if [ -z "$identity" ] || [ -z "$keychain" ]; then
+            echo "导入脚本没有给出签名身份和钥匙串"
+            exit 1
+          fi
           export CODESIGN_IDENTITY="$identity" CODESIGN_KEYCHAIN="$keychain"
 
           rm -rf build/e2e-signed && mkdir -p build/e2e-signed
@@ -235,12 +308,15 @@ jobs:
           scripts/launch-smoke.sh build/e2e-signed/Pop.app
           scripts/update-e2e.sh build/e2e-signed/Pop.app
           security delete-keychain "$keychain"
+      - name: Report duration
+        if: always()
+        run: echo "检查耗时 $(( $(date +%s) - START_SECONDS )) 秒" >> "$GITHUB_STEP_SUMMARY"
 
   plan-release:
     name: 看要不要发版
     needs: [build-and-test, launch-smoke]
-    # 推到 main 并且测试都通过了
-    if: github.ref == 'refs/heads/main'
+    # 周末的新增定时运行只验证，不改变原有工作日发布节奏。
+    if: github.ref == 'refs/heads/main' && github.event.schedule != '0 1 * * 0,6'
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.plan.outputs.version }}

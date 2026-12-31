@@ -36,7 +36,9 @@ make app     # build a Release Pop.app on this Mac (universal, ad-hoc signed) in
 make clean
 ```
 
-On every push, GitHub Actions generates the project on macOS, builds it and runs the tests (`.github/workflows/ci.yml`), checks the translations, then actually launches a Release build and walks through a complete one-click update against a fake local release (a wrong checksum must be rejected, a different signing certificate must be rejected, a valid version must be installed and restarted; tested with both ad-hoc and certificate signing).
+Branch pushes build, test and check translations with the latest stable Xcode. App changes also run launch, DMG, signing and update tests on macOS 15. CI skips these smoke tests when the entire diff against main is limited to `docs/`, `plugins/` or a single plugin bundle. CI caches dependencies and compiler modules and reports elapsed times in job summaries.
+
+**Before merging**, add the `full-ci` label to the in-repository PR and verify the latest commit. Adding the label runs the full suite, as do subsequent pushes while it remains attached. You can also run CI manually from Actions. Full runs cover Xcode 16.4 and the latest stable Xcode, macOS 15 and 26, overlay screenshots, launch, DMG, signing and updates. Pushes to main and daily scheduled checks run the full suite. Only pushes to main publish screenshots. Weekend schedules run checks only.
 
 **Sandbox build** (in preparation for the Mac App Store, which requires App Sandbox): `POP_SANDBOX=1 scripts/build-app.sh 99.0.0 build/sandbox` builds Pop2, Pop with App Sandbox on (`Pop/Resources/Pop-Sandbox.entitlements`); its name, process name and bundle ID (`io.github.whrss9527.pop2`) differ from Pop, so it can sit next to the installed Pop with its own Accessibility permission. Pushing to a `claude/app-store*` branch or running `.github/workflows/sandbox-check.yml` by hand checks on a runner that it runs in the sandbox, lists what the sandbox blocks at launch, and uploads a `Pop2` zip to try the Accessibility features on your own Mac.
 
