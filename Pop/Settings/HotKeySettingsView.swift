@@ -26,7 +26,7 @@ struct HotKeySettingsView: View {
                             }
                         }
                         Spacer()
-                        ShortcutRecorder(combo: binding(for: info.id))
+                        ShortcutRecorder(actionName: info.name, combo: binding(for: info.id))
                     }
                 }
             } header: {
@@ -62,17 +62,21 @@ struct HotKeySettingsView: View {
 
 /// 录制快捷键的按钮：点一下开始录，按下组合键就记下来；Esc 取消，⌫ 清除。
 struct ShortcutRecorder: View {
+    let actionName: String
     @Binding var combo: KeyCombo?
     @State private var recording = false
     @State private var monitor: Any?
 
     var body: some View {
+        let title = recording ? String(localized: "按下快捷键…") : (combo?.display ?? String(localized: "设置快捷键"))
         Button(action: toggle) {
-            Text(recording ? String(localized: "按下快捷键…") : (combo?.display ?? String(localized: "设置快捷键")))
+            Text(title)
                 .monospacedDigit()
                 .foregroundStyle(combo == nil && !recording ? Color.secondary : Color.primary)
                 .frame(minWidth: 96)
         }
+        .accessibilityLabel(Text("\(actionName)的快捷键"))
+        .accessibilityValue(Text(title))
         .onDisappear(perform: stop)
     }
 

@@ -149,6 +149,7 @@ struct AnnotationEditorView: View {
             Picker("工具", selection: $model.tool) {
                 ForEach(AnnotationTool.allCases) { tool in
                     Image(systemName: tool.symbol)
+                        .accessibilityLabel(Text(tool.title))
                         .help("\(tool.title)（\(String(tool.key).uppercased())）")
                         .tag(tool)
                 }
@@ -164,6 +165,11 @@ struct AnnotationEditorView: View {
                                                        lineWidth: model.color == color ? 2 : 1))
                         .frame(width: 16, height: 16)
                         .onTapGesture { model.color = color }
+                        .accessibilityElement(children: .ignore)
+                        .accessibilityLabel(Text(color.title))
+                        .accessibilityAddTraits(.isButton)
+                        .accessibilityAddTraits(model.color == color ? .isSelected : [])
+                        .accessibilityAction { model.color = color }
                 }
             }
             Picker("粗细", selection: $model.lineWidth) {
@@ -191,6 +197,7 @@ struct AnnotationEditorView: View {
             } label: {
                 Image(systemName: "arrow.uturn.backward")
             }
+            .accessibilityLabel(Text("撤销"))
             .help("撤销（⌘Z）")
             .disabled(!model.canUndo && model.textAnchor == nil)
             .fixedSize()

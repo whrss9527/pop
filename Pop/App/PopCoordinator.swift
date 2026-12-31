@@ -56,6 +56,8 @@ final class PopCoordinator: MouseTriggerDelegate {
         var buttonHeld: Bool
         /// 松开鼠标键时关闭圆盘（长按右键唤起、没打开「保持圆盘打开」时）
         var closesOnRelease = false
+        /// 松开鼠标后也能点击选格，不能用当前按钮状态推断唤起方式。
+        var showsKeyHints = false
         /// 异步读取期间的选择意图，显式导航会作废之前等待执行的格子。
         var loadingIntent = RingLoadingIntent()
         /// 按住鼠标键拖动时，事件拦截送来的最新指针位置（AppKit 屏幕坐标）
@@ -185,14 +187,14 @@ final class PopCoordinator: MouseTriggerDelegate {
         endSession()
     }
 
-    /// 键盘快捷键唤起：再按一次关闭
-    func activateFromHotKey() {
+    /// 快捷键和 pop:// 链接都能开关圆盘，只有快捷键唤起时显示按键提示。
+    func toggleRing(fromKeyboard: Bool) {
         if overlay.isVisible || session != nil {
             endSession()
             return
         }
         guard !isPaused else { return }
-        begin(at: NSEvent.mouseLocation, buttonHeld: false)
+        begin(at: NSEvent.mouseLocation, buttonHeld: false, showsKeyHints: fromKeyboard)
     }
 
     /// 功能的快捷键：读取选中的内容后直接执行这个功能，不弹圆盘。
@@ -445,12 +447,12 @@ final class PopCoordinator: MouseTriggerDelegate {
 
     // MARK: - 流程
 
-    private func begin(at anchor: CGPoint, buttonHeld: Bool, closesOnRelease: Bool = false) {
+    private func begin(at anchor: CGPoint, buttonHeld: Bool, closesOnRelease: Bool = false, showsKeyHints: Bool = false) {
         endSession()
         let app = NSWorkspace.shared.frontmostApplication
         let pid = app?.processIdentifier
         let newSession = Session(anchor: anchor, pid: pid, sourceAppName: app?.localizedName, bundleID: app?.bundleIdentifier,
-                                 buttonHeld: buttonHeld, closesOnRelease: closesOnRelease)
+                                 buttonHeld: buttonHeld, closesOnRelease: closesOnRelease, showsKeyHints: showsKeyHints)
         session = newSession
         let sessionID = newSession.id
 
@@ -553,7 +555,7 @@ final class PopCoordinator: MouseTriggerDelegate {
         } else {
             let settings = settingsStore.settings
             ring = RingViewModel(layout: settings.ring(for: current.bundleID), catalog: registry.catalog,
-                                 installed: Set(settings.installedPlugins), content: content)
+                                 installed: Set(settings.installedPlugins), content: content, showsKeyHints: current.showsKeyHints)
         }
         session?.ring = ring
         session?.panel = nil
@@ -1866,11 +1868,16 @@ final class PopCoordinator: MouseTriggerDelegate {
 /// 圆盘的按键选格：1–9、0 对应第 1–10 格，0 右边的两个键（美式键盘上是 - 和 =）对应第 11、12 格。
 /// 后两个按键位认，不按字符认，换了键盘布局也是 0 右边那两个键。
 enum RingKeySlot {
-    /// 与编号不同的按键只在「更多」打开时解析一次，跟随当前键盘布局。
+    /// 跟随当前键盘布局。圆盘和「更多」各自在打开时解析一次。
     static func alternateKeyLabels(character: (Int) -> String? = Keystrokes.baseCharacter) -> [Int: String] {
         [9: "0", 10: character(27) ?? "-", 11: character(24) ?? "="]
     }
 
+    /// 下标始终对应原格号，不受边缘布局的显示顺序影响。
+    static func keyLabels(slotCount: Int, character: (Int) -> String? = Keystrokes.baseCharacter) -> [String] {
+        let alternates = alternateKeyLabels { slotCount > 10 ? character($0) : nil }
+        return (0..<min(12, max(0, slotCount))).map { alternates[$0] ?? String($0 + 1) }
+    }
 
     static func index(characters: String?, keyCode: UInt16) -> Int? {
         if let characters, characters.count == 1, let digit = Int(characters) {

@@ -20,6 +20,7 @@ final class RingViewModel: ObservableObject {
     }
 
     let configuredSlotIDs: [String?]
+    private let keyLabels: [String]
     let appearance: RingAppearance
     private let baseGeometry: RingGeometry
     private let hapticFeedback: () -> Void
@@ -74,6 +75,22 @@ final class RingViewModel: ObservableObject {
 
     func isSelectedAction(_ id: Int) -> Bool {
         hovered == id && canActivateSlot(id)
+    }
+
+    func keyHint(for id: Int) -> String? {
+        guard keyLabels.indices.contains(id), selectablePlugin(at: id) != nil else { return nil }
+        return keyLabels[id]
+    }
+
+    /// 让辅助功能分别读出名称和状态，保留完整别名，不把按键图标再读一遍。
+    func slotValue(_ slot: Slot, key: String?) -> String {
+        if slot.isOverflow { return "" }
+        if let hint = slot.updateHint { return hint }
+        guard let info = slot.info else { return "" }
+        if isLoading { return String(localized: "读取中…") }
+        if !slot.enabled { return Self.unavailableHint(for: info, content: content) }
+        if let key { return String(localized: "按键 \(key)") }
+        return ""
     }
 
     func nextVisibleSlot(by delta: Int) -> Int {
@@ -165,11 +182,13 @@ final class RingViewModel: ObservableObject {
     }
 
     init(layout: RingLayout, catalog: [PluginInfo], installed: Set<String>, content: ClassifiedContent?,
+         showsKeyHints: Bool = false,
          hapticFeedback: @escaping () -> Void = {
              NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
          }) {
         let count = max(layout.slotCount, 1)
         configuredSlotIDs = layout.slots
+        keyLabels = showsKeyHints ? RingKeySlot.keyLabels(slotCount: layout.slotCount) : []
         visibleIDs = Array(layout.slots.indices)
         appearance = layout.appearance.normalized
         self.hapticFeedback = hapticFeedback
@@ -275,8 +294,9 @@ final class RingViewModel: ObservableObject {
             text = String(localized: "更多功能")
         } else if slots.indices.contains(index) {
             let slot = slots[index]
-            if let info = slot.info, !slot.enabled, !isLoading {
-                text = String(localized: "\(slot.displayName)，\(Self.unavailableHint(for: info, content: content))")
+            let value = slotValue(slot, key: keyHint(for: index))
+            if !value.isEmpty, !isLoading {
+                text = String(localized: "\(slot.displayName)，\(value)")
             } else {
                 text = slot.displayName
             }
@@ -390,14 +410,18 @@ struct RingMenuView: View {
         let reach = slotReach(phase)
         let appearance = model.placement?.appearance ?? model.appearance
         let metrics = RingButtonMetrics(slotCount: model.slots.count, appearance: appearance)
-        let hint = slotHint(slot)
+        let name = slot.isOverflow ? String(localized: "更多功能") : slot.displayName
+        let key = model.keyHint(for: slot.id)
+        let value = model.slotValue(slot, key: key)
         return RingSlotLabel(slot: slot, isHovered: model.hovered == slot.id, committed: model.committed,
                              isLoading: model.isLoading, reduceMotion: reduceMotion,
-                              metrics: metrics, appearance: appearance,
-                              content: RingLabelContentLayout(metrics: metrics, appearance: appearance, slotCount: model.slots.count))
-            .help(hint)
+                             metrics: metrics, appearance: appearance,
+                             content: RingLabelContentLayout(metrics: metrics, appearance: appearance, slotCount: model.slots.count),
+                             keyHint: key)
+            .help(value.isEmpty ? name : name + "\n" + value)
             .accessibilityElement(children: .ignore)
-            .accessibilityLabel(Text(hint))
+            .accessibilityLabel(Text(name))
+            .accessibilityValue(Text(value))
             .accessibilityAddTraits(.isButton)
             .accessibilityAddTraits(model.isSelectedAction(slot.id) ? .isSelected : [])
             .disabled(!model.canActivateSlot(slot.id))
@@ -407,14 +431,6 @@ struct RingMenuView: View {
             .animation(phase == .shown ? Motion.ringOpen.delay(reduceMotion ? 0 : min(Double(position) * Motion.slotStagger, Motion.seconds(0.045)))
                                        : Motion.exit,
                        value: phase)
-    }
-
-    private func slotHint(_ slot: RingViewModel.Slot) -> String {
-        if slot.isOverflow { return String(localized: "更多功能") }
-        if let hint = slot.updateHint { return slot.displayName + "\n" + hint }
-        guard let info = slot.info else { return String(localized: "空格子") }
-        if model.isLoading { return slot.displayName + "\n" + String(localized: "读取中…") }
-        return slot.enabled ? slot.displayName : slot.displayName + "\n" + RingViewModel.unavailableHint(for: info, content: model.content)
     }
 
     private var hubHasRoom: Bool {
@@ -670,6 +686,10 @@ struct RingLabelContentLayout: Equatable {
     let captionHeight: CGFloat
     let spacing: CGFloat
 
+    /// 键帽与图标共用同一行，悬停放大时也不越过圆形按钮的内接正方形。
+    var keySide: CGFloat { min(glyphHeight, max(11, glyphSize * 0.9)) }
+    var keyedGlyphWidth: CGFloat { min(glyphSize * 1.2, (contentSize.width - keySide - 2) / 1.06) }
+
     init(metrics: RingButtonMetrics, appearance: RingAppearance, slotCount: Int) {
         let scale = CGFloat(appearance.normalized.scale)
         let dense = RingButtonMetrics(slotCount: slotCount).bodySize.width < 48
@@ -697,6 +717,7 @@ private struct RingSlotLabel: View {
     let metrics: RingButtonMetrics
     let appearance: RingAppearance
     let content: RingLabelContentLayout
+    var keyHint: String? = nil
 
     var body: some View {
         let isCommitted = committed == slot.id
@@ -780,12 +801,30 @@ private struct RingSlotLabel: View {
             .frame(height: content.captionHeight)
     }
 
+    @ViewBuilder
     private func glyph(_ symbol: String, active: Bool, isCommitted: Bool) -> some View {
-        Image(systemName: symbol)
-            .symbolRenderingMode(.monochrome)
-            .font(.system(size: content.glyphSize, weight: .regular))
+        let icon = Image(systemName: symbol)
+        let scale: CGFloat = reduceMotion ? 1 : (active && !isCommitted ? 1.06 : 1)
+        if let keyHint {
+            let side = content.keySide
+            HStack(spacing: 2) {
+                icon.resizable().symbolRenderingMode(.monochrome).scaledToFit()
+                    .frame(width: content.keyedGlyphWidth, height: content.glyphSize)
+                    .scaleEffect(scale)
+                Text(verbatim: keyHint)
+                    .font(.system(size: max(9, side * 0.76), weight: .semibold, design: .monospaced))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
+                    .frame(width: side, height: side)
+                    .background(.quaternary, in: RoundedRectangle(cornerRadius: 3))
+            }
             .frame(height: content.glyphHeight)
-            .scaleEffect(reduceMotion ? 1 : (active && !isCommitted ? 1.06 : 1))
+        } else {
+            icon.symbolRenderingMode(.monochrome)
+                .font(.system(size: content.glyphSize, weight: .regular))
+                .frame(height: content.glyphHeight)
+                .scaleEffect(scale)
+        }
     }
 }
 
@@ -870,6 +909,8 @@ struct RingOverflowView: View {
             .overlay { if selected { shape.strokeBorder(Color.accentColor.opacity(0.52), lineWidth: 1) } }
         }
         .buttonStyle(.plain)
+        .accessibilityLabel(Text(slot.displayName))
+        .accessibilityValue(Text(model.slotValue(slot, key: keyLabels[slot.id] ?? String(slot.id + 1))))
         .accessibilityAddTraits(selected ? .isSelected : [])
         .disabled(!available)
     }

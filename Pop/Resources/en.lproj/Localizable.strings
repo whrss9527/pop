@@ -3286,3 +3286,24 @@
 "切换原文与合并断词翻译（⌘I）" = "Translate the original or join a word split across lines (⌘I)";
 "按「%@」翻译" = "Translate from %@";
 "使用本机已安装的语言包" = "Use a language pack already installed on this Mac";
+
+/* 圆盘快捷键与辅助功能 */
+"按键 %@" = "Key %@";
+"结果格式" = "Result format";
+"用%@替换原文" = "Replace selection with %@";
+"%lld 毫秒" = "%lld milliseconds";
+"移除%@" = "Remove %@";
+"%@的直达功能" = "Action for %@";
+"启用%@" = "Enable %@";
+"%@的更多操作" = "More actions for %@";
+"脚本内容" = "Script contents";
+"上移%@" = "Move %@ up";
+"下移%@" = "Move %@ down";
+"删除%@" = "Delete %@";
+"短语内容" = "Snippet text";
+"%@的快捷键" = "Shortcut for %@";
+"红色" = "Red";
+"橙色" = "Orange";
+"黄色" = "Yellow";
+"绿色" = "Green";
+"蓝色" = "Blue";

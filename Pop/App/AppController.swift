@@ -111,7 +111,7 @@ final class AppController {
         case .run(let pluginID, let text, let files):
             coordinator.runFromLink(pluginID: pluginID, text: text, files: files)
         case .ring:
-            coordinator.activateFromHotKey()
+            coordinator.toggleRing(fromKeyboard: false)
         case .clipboard:
             coordinator.showClipboardHistoryFromHotKey()
         case .settings(let tab):
@@ -348,7 +348,7 @@ final class AppController {
                                                            holdDuration: settings.trigger.holdDuration,
                                                            modifier: settings.trigger.modifier)
         hotKeys.register(.ring, preset: settings.trigger.hotKey) { [weak self] in
-            self?.coordinator.activateFromHotKey()
+            self?.coordinator.toggleRing(fromKeyboard: true)
         }
         let clipboardHotKey: HotKeyPreset = settings.clipboard.enabled ? settings.clipboard.hotKey : .none
         hotKeys.register(.clipboard, preset: clipboardHotKey) { [weak self] in

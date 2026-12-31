@@ -2,6 +2,10 @@
 
 English notes start with 0.74.0. Earlier versions are only in [CHANGELOG.md](CHANGELOG.md) (Chinese).
 
+## Unreleased
+
+- Open the ring with a keyboard shortcut to see the key for each available action. VoiceOver can now read these keys and identify more controls on cards, toolbars and in Settings.
+
 ## 0.75.0 (2026-12-27)
 
 - Switch between translation and dictionary with ⌘D. Browse local definitions by part of speech, sense and example. Looking up a word directly leaves translation engines idle.

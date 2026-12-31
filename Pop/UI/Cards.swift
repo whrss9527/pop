@@ -32,6 +32,7 @@ struct CardContainer<BodyContent: View>: View {
                         .foregroundStyle(.secondary)
                 }
                 .buttonStyle(.plain)
+                .accessibilityLabel(Text("关闭"))
                 .help("关闭（Esc）")
             }
             content
@@ -214,7 +215,7 @@ struct ResultCardView: View {
                 RichTextPreview(text: rich, width: 348)
             }
             if let tab = currentTab {
-                Picker("", selection: Binding(get: { tab.title }, set: { lastTab = $0 })) {
+                Picker("结果格式", selection: Binding(get: { tab.title }, set: { lastTab = $0 })) {
                     ForEach(card.tabs) { Text($0.title).tag($0.title) }
                 }
                 .pickerStyle(.segmented)
@@ -292,6 +293,7 @@ struct ResultRowsView: View {
                         Image(systemName: "doc.on.doc")
                     }
                     .buttonStyle(.borderless)
+                    .accessibilityLabel(Text("复制 \(row.label)"))
                     .help("复制")
                     if replaceable {
                         Button {
@@ -300,6 +302,7 @@ struct ResultRowsView: View {
                             Image(systemName: "arrow.uturn.backward")
                         }
                         .buttonStyle(.borderless)
+                        .accessibilityLabel(Text("用\(row.label)替换原文"))
                         .help("粘贴回原来的 App（替换选中的文字）")
                     }
                 }
@@ -375,6 +378,7 @@ struct PaletteStrip: View {
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
+                    .accessibilityLabel(Text("复制 \(hex)"))
                     .help("复制 \(hex)")
                 }
             }
@@ -971,6 +975,8 @@ struct TranslationCardView: View {
                 } label: {
                     Text(LanguageOption.name(for: model.sourceCode))
                 }
+                .accessibilityLabel(Text("原文语言"))
+                .accessibilityValue(Text(LanguageOption.name(for: model.sourceCode)))
                 .help("原文语言")
                 Image(systemName: "arrow.right").font(.caption).foregroundStyle(.secondary)
             }
@@ -986,6 +992,8 @@ struct TranslationCardView: View {
                     Text("译成\(LanguageOption.name(for: model.targetCode))")
                 }
             }
+            .accessibilityLabel(Text("目标语言"))
+            .accessibilityValue(Text(LanguageOption.name(for: model.targetCode)))
             .help("换一种语言重新翻译")
         }
         .menuStyle(.borderlessButton)

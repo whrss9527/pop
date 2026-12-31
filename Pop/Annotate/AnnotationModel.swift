@@ -78,6 +78,18 @@ enum AnnotationColor: String, CaseIterable, Identifiable {
 
     var id: String { rawValue }
 
+    var title: String {
+        switch self {
+        case .red: return String(localized: "红色")
+        case .orange: return String(localized: "橙色")
+        case .yellow: return String(localized: "黄色")
+        case .green: return String(localized: "绿色")
+        case .blue: return String(localized: "蓝色")
+        case .black: return String(localized: "黑色")
+        case .white: return String(localized: "白色")
+        }
+    }
+
     var nsColor: NSColor {
         switch self {
         case .red: return NSColor(srgbRed: 0.93, green: 0.22, blue: 0.2, alpha: 1)

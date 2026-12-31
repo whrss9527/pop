@@ -141,6 +141,7 @@ private struct SelectionToolbarButton: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .accessibilityLabel(Text(title))
         .onHover { hovering = $0 }
         .animation(Motion.hover, value: hovering)
     }

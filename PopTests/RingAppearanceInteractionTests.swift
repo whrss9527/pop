@@ -58,6 +58,41 @@ final class RingAppearanceInteractionTests: XCTestCase {
         }
     }
 
+    func testRingKeyHintsMatchDispatchAndUseTheCurrentKeyboardLayout() {
+        let labels = RingKeySlot.keyLabels(slotCount: 12) { [27: ")", 24: "+"][$0] }
+        XCTAssertEqual(labels, ["1", "2", "3", "4", "5", "6", "7", "8", "9", "0", ")", "+"])
+        for (id, label) in labels.enumerated() {
+            let code: UInt16 = id == 10 ? 27 : (id == 11 ? 24 : 0)
+            XCTAssertEqual(RingKeySlot.index(characters: label, keyCode: code), id)
+        }
+        let ten = RingKeySlot.keyLabels(slotCount: 10) { _ in
+            XCTFail("10 格不需要读取 0 右侧两键的键位")
+            return nil
+        }
+        XCTAssertEqual(ten, Array(labels.prefix(10)))
+    }
+
+    func testKeyHintsUseOriginalSlotIDsAndOnlyAdvertiseAvailableActions() {
+        let text = PluginInfo(id: "text", name: "文本", symbol: "textformat", summary: "", accepts: [.text])
+        let layout = RingLayout(slots: [nil, catalog[1].id, text.id, nil], customNames: [text.id: "我的文字工具"])
+        XCTAssertNil(model(layout).keyHint(for: 1), "鼠标唤起和设置预览不显示键帽")
+        let ring = RingViewModel(layout: layout, catalog: catalog + [text], installed: [catalog[1].id, text.id],
+                                 content: nil, showsKeyHints: true, hapticFeedback: {})
+        XCTAssertNil(ring.keyHint(for: 1))
+        ring.update(content: .empty)
+        XCTAssertNil(ring.keyHint(for: 0))
+        XCTAssertEqual(ring.keyHint(for: 1), "2")
+        XCTAssertNil(ring.keyHint(for: 2))
+        XCTAssertEqual(ring.slotValue(ring.slots[2], key: nil), "要先选中文字")
+        ring.freezePlacement(anchor: .zero, safeFrame: CGRect(x: 0, y: 0, width: 130, height: 120))
+        XCTAssertTrue(ring.isOverflow(ring.overflowID))
+        XCTAssertNil(ring.keyHint(for: ring.overflowID))
+        ring.update(content: ContentClassifier.classify(.text("hello")))
+        ring.resetSelection()
+        XCTAssertEqual(ring.slots[2].displayName, "我的文字工具")
+        XCTAssertEqual(ring.slotValue(ring.slots[2], key: ring.keyHint(for: 2)), "按键 3")
+    }
+
     func testLastTwoHardwareKeysStayAvailableInRingAndMore() {
         let ring = model(RingLayout(slots: Array(repeating: catalog[0].id, count: 12)))
         for overflow in [false, true] {
@@ -317,6 +352,11 @@ final class RingAppearanceInteractionTests: XCTestCase {
                     let content = RingLabelContentLayout(metrics: metrics, appearance: appearance, slotCount: count)
                     XCTAssertGreaterThanOrEqual(content.captionSize, 9)
                     XCTAssertGreaterThanOrEqual(content.glyphSize, 9)
+                    XCTAssertGreaterThanOrEqual(content.keySide, 10)
+                    XCTAssertLessThanOrEqual(content.keySide, content.glyphHeight)
+                    XCTAssertGreaterThanOrEqual(content.keyedGlyphWidth, 9)
+                    XCTAssertLessThanOrEqual(content.keyedGlyphWidth * 1.06 + 2 + content.keySide,
+                                             content.contentSize.width + 0.000_001)
                     XCTAssertLessThanOrEqual(content.glyphHeight + content.captionHeight + content.spacing,
                                              content.contentSize.height + 0.000_001)
                     XCTAssertLessThanOrEqual(content.contentSize.width, metrics.bodySize.width)

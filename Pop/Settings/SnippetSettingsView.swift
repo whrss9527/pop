@@ -30,6 +30,7 @@ struct SnippetsSection: View {
                     }
                     .buttonStyle(.borderless)
                     .disabled(index == 0)
+                    .accessibilityLabel(Text("上移\(snippet.displayTitle)"))
                     .help("上移")
                     Button {
                         move(from: index, by: 1)
@@ -38,6 +39,7 @@ struct SnippetsSection: View {
                     }
                     .buttonStyle(.borderless)
                     .disabled(index == snippets.count - 1)
+                    .accessibilityLabel(Text("下移\(snippet.displayTitle)"))
                     .help("下移")
                     Button("编辑") { editing = snippet }
                         .controlSize(.small)
@@ -47,6 +49,7 @@ struct SnippetsSection: View {
                         Image(systemName: "minus.circle")
                     }
                     .buttonStyle(.borderless)
+                    .accessibilityLabel(Text("删除\(snippet.displayTitle)"))
                     .help("删除")
                 }
             }
@@ -96,6 +99,7 @@ private struct SnippetEditor: View {
                 .font(.headline)
             TextField("标题（可选）", text: $snippet.title)
             TextEditor(text: $snippet.text)
+                .accessibilityLabel(Text("短语内容"))
                 .font(.body)
                 .frame(height: 140)
                 .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Color.secondary.opacity(0.3)))

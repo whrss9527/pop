@@ -264,7 +264,7 @@ struct ClipboardHistoryView: View {
                 TextField("搜索", text: $model.query)
                     .textFieldStyle(.roundedBorder)
                     .focused($searchFocused)
-                Picker("", selection: $model.filter) {
+                Picker("筛选", selection: $model.filter) {
                     ForEach(ClipboardFilter.allCases) { Text($0.title).tag($0) }
                 }
                 .pickerStyle(.segmented)

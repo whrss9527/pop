@@ -147,6 +147,8 @@ struct VocabularyView: View {
             }
             .buttonStyle(.plain)
             .foregroundStyle(.secondary)
+            .accessibilityLabel(Text("朗读"))
+            .accessibilityValue(Text(entry.word))
             .help("朗读")
         }
         .padding(.vertical, 4)
@@ -186,6 +188,8 @@ struct VocabularyView: View {
             Button { onSpeak(entry) } label: {
                 Image(systemName: "speaker.wave.2")
             }
+            .accessibilityLabel(Text("朗读"))
+            .accessibilityValue(Text(entry.word))
             .help("朗读")
             Text("还剩 \(model.remaining) 个")
                 .font(.caption)

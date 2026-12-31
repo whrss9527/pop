@@ -246,6 +246,7 @@ struct UserPluginRow: View {
         HStack(spacing: 10) {
             Toggle("启用", isOn: $installed)
                 .labelsHidden()
+                .accessibilityLabel(Text("启用\(manifest.displayName)"))
                 .toggleStyle(.switch)
                 .controlSize(.small)
             Image(systemName: manifest.symbol)
@@ -272,6 +273,7 @@ struct UserPluginRow: View {
             .menuStyle(.button)
             .buttonStyle(.borderless)
             .menuIndicator(.hidden)
+            .accessibilityLabel(Text("\(manifest.displayName)的更多操作"))
             .fixedSize()
         }
     }
@@ -435,10 +437,12 @@ struct PluginEditorView: View {
             TextField("网址", text: $manifest.action.template, prompt: Text("https://example.com/search?q={text}"))
         case .shell, .javascript:
             TextEditor(text: $manifest.action.script)
+                .accessibilityLabel(Text("脚本内容"))
                 .font(.system(size: 12, design: .monospaced))
                 .frame(height: 150)
         case .ai:
             TextEditor(text: $manifest.action.prompt)
+                .accessibilityLabel(Text("AI 指令"))
                 .font(.body)
                 .frame(height: 120)
         case .shortcut:

@@ -83,8 +83,11 @@ struct GeneralSettingsView: View {
                 if store.settings.trigger.mode == .longPressRight {
                     LabeledContent("长按时长") {
                         HStack {
+                            let milliseconds = Int((store.settings.trigger.holdDuration * 1000).rounded())
                             Slider(value: store.binding(\.trigger.holdDuration), in: TriggerSettings.holdDurationRange, step: 0.05)
-                            Text("\(Int((store.settings.trigger.holdDuration * 1000).rounded())) ms")
+                                .accessibilityLabel(Text("长按时长"))
+                                .accessibilityValue(Text("\(milliseconds) 毫秒"))
+                            Text("\(milliseconds) ms")
                                 .monospacedDigit()
                                 .frame(width: 64, alignment: .trailing)
                         }
@@ -337,13 +340,14 @@ struct BundleIDListView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             ForEach(store.settings[keyPath: keyPath], id: \.self) { bundleID in
+                let name = AppInfo.name(for: bundleID)
                 HStack(spacing: 8) {
                     if let icon = AppInfo.icon(for: bundleID) {
                         Image(nsImage: icon)
                             .resizable()
                             .frame(width: 18, height: 18)
                     }
-                    Text(AppInfo.name(for: bundleID))
+                    Text(name)
                     Text(bundleID)
                         .font(.caption)
                         .foregroundStyle(.secondary)
@@ -354,6 +358,7 @@ struct BundleIDListView: View {
                         Image(systemName: "minus.circle")
                     }
                     .buttonStyle(.borderless)
+                    .accessibilityLabel(Text("移除\(name)"))
                 }
             }
             Button("添加 App…", action: addApps)
@@ -929,7 +934,7 @@ struct RuleRow: View {
                 }
             ))
             Spacer()
-            Picker("", selection: Binding(
+            Picker("\(rule.condition.title)的直达功能", selection: Binding(
                 get: { rule.pluginID ?? "" },
                 set: { id in
                     var updated = rule
